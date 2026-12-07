@@ -254,8 +254,8 @@ const dict = {
   // actions/setup/modLoader.ts — loader build pin
   'NeoForge Version': 494,
   'Fabric Loader Version': 495,
-  'Optional. The NeoForge build to install, e.g. "26.3.0.119". It must be a build for the Minecraft version above. Leave empty to install the newest build for that version, re-checked on every start. NeoForge refuses clients on a different build, so pin it once players are set up.': 496,
-  'Optional. The Fabric Loader build to install, e.g. "0.20.1". Leave empty to install the newest build, re-checked on every start. Pin it to keep the server on one build across restarts.': 497,
+  'Optional. Enter a NeoForge build for the Minecraft version above. Leave empty to install the newest build for that version, re-checked on every start. NeoForge refuses clients on a different build, so pin it once players are set up.': 496,
+  'Optional. Leave empty to install the newest build, re-checked on every start. Pin it to keep the server on one build across restarts.': 497,
 } as const
 
 /**

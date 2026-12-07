@@ -22,11 +22,6 @@ export type JavaVersion = z.infer<typeof javaVersionSchema>
 export const vanillaVersion = '26.3'
 export const bundledJavaVersion: JavaVersion = 'java25'
 
-// Hand-picked NeoForge/Fabric default to the vanilla release on its bundled
-// Java, so the form tracks each Minecraft bump.
-export const defaultModMinecraftVersion = vanillaVersion
-export const defaultModdedJavaVersion: JavaVersion = bundledJavaVersion
-// Modpacks bring their own Minecraft version, mostly 1.20.5-1.21.x on Java 21.
 export const defaultJavaVersion: JavaVersion = 'java21'
 
 // A mod is a Modrinth project slug plus an optional version — a version
@@ -78,7 +73,8 @@ const storeConfigSchema = z.looseObject({
   // actions/setup/modLoader.ts and main.ts.
   modLoader: modLoaderSchema.catch(defaultModLoader),
   javaVersion: javaVersionSchema.catch(defaultJavaVersion),
-  modMinecraftVersion: z.string().catch(defaultModMinecraftVersion),
+  // Store recovery must not follow the form's Minecraft default.
+  modMinecraftVersion: z.string().catch('1.21.8'),
   loaderVersion: z.string().optional().catch(undefined),
   mods: z.array(modEntrySchema).catch([]),
   modpack: modpackSchema,

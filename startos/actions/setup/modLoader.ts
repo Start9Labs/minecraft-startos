@@ -2,13 +2,13 @@ import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { type T } from '@start9labs/start-sdk'
 import {
+  bundledJavaVersion,
   defaultJavaVersion,
   defaultModLoader,
-  defaultModMinecraftVersion,
-  defaultModdedJavaVersion,
   storeJson,
   type StoreConfig,
   uploadedModpackPath,
+  vanillaVersion,
 } from '../../fileModels/store.json'
 import { i18n } from '../../i18n'
 import { maximumUploadBytes, replaceUploadedModpack } from '../../modpacks'
@@ -116,8 +116,8 @@ const moddedSpec = (loader: 'neoforge' | 'fabric') =>
         'Minecraft version for the modded server. It must be supported by the loader, the mods, and the chosen Java. Every client must run this version.',
       ),
       required: true,
-      default: defaultModMinecraftVersion,
-      placeholder: defaultModMinecraftVersion,
+      default: vanillaVersion,
+      placeholder: vanillaVersion,
       masked: false,
     }),
     loaderVersion: Value.text({
@@ -128,17 +128,17 @@ const moddedSpec = (loader: 'neoforge' | 'fabric') =>
       description:
         loader === 'neoforge'
           ? i18n(
-              'Optional. The NeoForge build to install, e.g. "26.3.0.119". It must be a build for the Minecraft version above. Leave empty to install the newest build for that version, re-checked on every start. NeoForge refuses clients on a different build, so pin it once players are set up.',
+              'Optional. Enter a NeoForge build for the Minecraft version above. Leave empty to install the newest build for that version, re-checked on every start. NeoForge refuses clients on a different build, so pin it once players are set up.',
             )
           : i18n(
-              'Optional. The Fabric Loader build to install, e.g. "0.20.1". Leave empty to install the newest build, re-checked on every start. Pin it to keep the server on one build across restarts.',
+              'Optional. Leave empty to install the newest build, re-checked on every start. Pin it to keep the server on one build across restarts.',
             ),
       required: false,
       default: null,
       placeholder: loader === 'neoforge' ? '26.3.0.119' : '0.20.1',
       masked: false,
     }),
-    javaVersion: javaVersionField(defaultModdedJavaVersion),
+    javaVersion: javaVersionField(bundledJavaVersion),
     mods: Value.list(
       List.obj(
         {
@@ -157,7 +157,7 @@ const moddedSpec = (loader: 'neoforge' | 'fabric') =>
               ),
               required: true,
               default: null,
-              placeholder: 'giants-of-the-cretaceous',
+              placeholder: 'lithium',
               masked: false,
             }),
             version: versionField,

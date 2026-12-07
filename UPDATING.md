@@ -23,7 +23,7 @@ This package wraps `itzg/minecraft-server` (the canonical containerized Minecraf
   curl -fsSL https://launchermeta.mojang.com/mc/game/version_manifest_v2.json \
     | jq -r '.latest'
   ```
-- Pinned in `startos/fileModels/store.json.ts` as the `vanillaVersion` constant, which `main` passes as `VERSION` when the mod loader is vanilla (e.g. `export const vanillaVersion = '26.2'`). It is also the Mod Loader form's default Minecraft version for NeoForge and Fabric, so check that both loaders have a stable build for it (<https://meta.fabricmc.net/v2/versions/game>, <https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge>) and refresh the NeoForge and Fabric Loader examples in `startos/actions/setup/modLoader.ts` and the i18n dictionary. A modded server's version is the user's, set by the **Mod Loader** action and stored as `modMinecraftVersion`.
+- Pinned in `startos/fileModels/store.json.ts` as the `vanillaVersion` constant, which `main` passes as `VERSION` when the mod loader is vanilla (e.g. `export const vanillaVersion = '26.2'`). It is also the Mod Loader form's default Minecraft version for NeoForge and Fabric, so check that both loaders have a stable build for it (<https://meta.fabricmc.net/v2/versions/game>, <https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge>) and refresh the loader build placeholders in `startos/actions/setup/modLoader.ts` and check that its Modrinth example still has a release for both loaders. A modded server's version is the user's, set by the **Mod Loader** action and stored as `modMinecraftVersion`.
 
 **`itzg/rcon`** — the RCON Web Admin sidecar base image.
 
