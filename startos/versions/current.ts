@@ -1,18 +1,18 @@
 import { IMPOSSIBLE, VersionInfo } from '@start9labs/start-sdk'
 
 export const current = VersionInfo.of({
-  version: '26.3:5',
+  version: '26.3:6',
   releaseNotes: {
     en_US:
-      'Modded servers now update their downloaded Java (8, 17, or 21) to the newest Temurin build on start, so a Java downloaded earlier receives security fixes, including the Java4Shell fix. If the update cannot be downloaded, the server starts on the Java it already has.',
+      'The Mod Loader action now suggests Minecraft 26.3 on the built-in Java 25 for NeoForge and Fabric, instead of 1.21.8 on Java 21, and its examples and Java guidance are updated. Existing servers keep their saved settings.',
     es_ES:
-      'Los servidores con mods ahora actualizan al iniciar el Java descargado (8, 17 o 21) a la compilación más reciente de Temurin, de modo que un Java descargado anteriormente recibe las correcciones de seguridad, incluida la de Java4Shell. Si la actualización no se puede descargar, el servidor se inicia con el Java que ya tiene.',
+      'La acción Mod Loader ahora sugiere Minecraft 26.3 con el Java 25 integrado para NeoForge y Fabric, en lugar de 1.21.8 con Java 21, y se actualizan sus ejemplos y su guía sobre Java. Los servidores existentes conservan su configuración guardada.',
     de_DE:
-      'Modded-Server aktualisieren ihr heruntergeladenes Java (8, 17 oder 21) jetzt beim Start auf den neuesten Temurin-Build, sodass ein früher heruntergeladenes Java Sicherheitskorrekturen erhält, einschließlich der Korrektur für Java4Shell. Kann das Update nicht heruntergeladen werden, startet der Server mit dem bereits vorhandenen Java.',
+      'Die Aktion Mod Loader schlägt für NeoForge und Fabric jetzt Minecraft 26.3 mit dem integrierten Java 25 vor statt 1.21.8 mit Java 21; ihre Beispiele und Java-Hinweise wurden aktualisiert. Bestehende Server behalten ihre gespeicherten Einstellungen.',
     pl_PL:
-      'Serwery z modami aktualizują teraz przy starcie pobraną Javę (8, 17 lub 21) do najnowszej kompilacji Temurin, dzięki czemu wcześniej pobrana Java otrzymuje poprawki bezpieczeństwa, w tym poprawkę Java4Shell. Jeśli aktualizacji nie da się pobrać, serwer uruchamia się na już posiadanej Javie.',
+      'Akcja Mod Loader proponuje teraz dla NeoForge i Fabric Minecraft 26.3 na wbudowanej Javie 25 zamiast 1.21.8 na Javie 21, a jej przykłady i wskazówki dotyczące Javy zostały zaktualizowane. Istniejące serwery zachowują zapisane ustawienia.',
     fr_FR:
-      'Les serveurs moddés mettent désormais à jour au démarrage le Java téléchargé (8, 17 ou 21) vers la dernière version de Temurin, afin qu’un Java téléchargé auparavant reçoive les correctifs de sécurité, y compris celui de Java4Shell. Si la mise à jour ne peut pas être téléchargée, le serveur démarre avec le Java dont il dispose déjà.',
+      'L’action Mod Loader propose désormais Minecraft 26.3 avec le Java 25 intégré pour NeoForge et Fabric, au lieu de 1.21.8 avec Java 21, et ses exemples et conseils sur Java sont mis à jour. Les serveurs existants conservent leurs paramètres enregistrés.',
   },
   migrations: {
     up: async ({ effects }) => {},

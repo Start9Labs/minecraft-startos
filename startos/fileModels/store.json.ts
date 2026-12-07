@@ -13,10 +13,20 @@ export const modLoaderSchema = z.enum([
 ])
 export type ModLoader = z.infer<typeof modLoaderSchema>
 export const defaultModLoader: ModLoader = 'vanilla'
-export const defaultModMinecraftVersion = '1.21.8'
 
 export const javaVersionSchema = z.enum(['java25', 'java21', 'java17', 'java8'])
 export type JavaVersion = z.infer<typeof javaVersionSchema>
+
+// The Minecraft release vanilla runs, and the Java the server image bundles
+// for it. Bump both with the image (see UPDATING.md).
+export const vanillaVersion = '26.3'
+export const bundledJavaVersion: JavaVersion = 'java25'
+
+// Hand-picked NeoForge/Fabric default to the vanilla release on its bundled
+// Java, so the form tracks each Minecraft bump.
+export const defaultModMinecraftVersion = vanillaVersion
+export const defaultModdedJavaVersion: JavaVersion = bundledJavaVersion
+// Modpacks bring their own Minecraft version, mostly 1.20.5-1.21.x on Java 21.
 export const defaultJavaVersion: JavaVersion = 'java21'
 
 // A mod is a Modrinth project slug plus an optional version — a version

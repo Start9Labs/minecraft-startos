@@ -13,7 +13,7 @@ This package wraps `itzg/minecraft-server` (the canonical containerized Minecraf
     | jq -r '.results[] | "\(.name)\t\(.digest)"'
   ```
 - Pinned in `startos/manifest/index.ts` at `images.minecraft-server.source.dockerTag` (e.g. `itzg/minecraft-server:java25@sha256:…`).
-- **The base tag's Java is also named in code.** `bundledJavaVersion` in `startos/main.ts` and the `javaVersionSchema` enum in `startos/fileModels/store.json.ts` (with its variant in `startos/actions/setup/modLoader.ts`) name the bundled Java; moving to a tag with a newer Java means adding that version to the enum and pointing `bundledJavaVersion` at it, or the bundled Java is downloaded a second time.
+- **The base tag's Java is also named in code.** `bundledJavaVersion` in `startos/fileModels/store.json.ts` and the `javaVersionSchema` enum in `startos/fileModels/store.json.ts` (with its variant in `startos/actions/setup/modLoader.ts`) name the bundled Java; moving to a tag with a newer Java means adding that version to the enum and pointing `bundledJavaVersion` at it, or the bundled Java is downloaded a second time.
 
 **Mojang Minecraft release** — the Minecraft server release the image starts.
 
@@ -23,7 +23,7 @@ This package wraps `itzg/minecraft-server` (the canonical containerized Minecraf
   curl -fsSL https://launchermeta.mojang.com/mc/game/version_manifest_v2.json \
     | jq -r '.latest'
   ```
-- Pinned in `startos/main.ts` as the `vanillaVersion` constant, which `main` passes as `VERSION` when the mod loader is vanilla (e.g. `const vanillaVersion = '26.2'`). A modded server's version is the user's, set by the **Mod Loader** action and stored as `modMinecraftVersion`.
+- Pinned in `startos/fileModels/store.json.ts` as the `vanillaVersion` constant, which `main` passes as `VERSION` when the mod loader is vanilla (e.g. `export const vanillaVersion = '26.2'`). It is also the Mod Loader form's default Minecraft version for NeoForge and Fabric, so check that both loaders have a stable build for it (<https://meta.fabricmc.net/v2/versions/game>, <https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge>) and refresh the NeoForge and Fabric Loader examples in `startos/actions/setup/modLoader.ts` and the i18n dictionary. A modded server's version is the user's, set by the **Mod Loader** action and stored as `modMinecraftVersion`.
 
 **`itzg/rcon`** — the RCON Web Admin sidecar base image.
 
@@ -60,7 +60,7 @@ This package wraps `itzg/minecraft-server` (the canonical containerized Minecraf
 **`itzg/minecraft-server` + Minecraft release** (move together):
 
 1. In `startos/manifest/index.ts`, update the `dockerTag` for the `minecraft-server` image to `itzg/minecraft-server:<base>@<digest>` using the new base tag (e.g. `java25`) and the complete digest from the Docker Hub query above, including its `sha256:` prefix. If the base tag's Java changed, update `bundledJavaVersion` and the `javaVersionSchema` enum as described above.
-2. In `startos/main.ts`, update `vanillaVersion` to the new Mojang release. Confirm the release runs on the Java the chosen base tag bundles — vanilla has no other Java to fall back on.
+2. In `startos/fileModels/store.json.ts`, update `vanillaVersion` to the new Mojang release. Confirm the release runs on the Java the chosen base tag bundles — vanilla has no other Java to fall back on.
 
 **`itzg/rcon`**: in `rcon.Dockerfile`, update the `FROM itzg/rcon@<digest>` line to the complete digest from the Docker Hub query, including its `sha256:` prefix. If the image's rcon-web-admin version changed, update the `COPY` and `ln` paths with it, and `rconWebAdminDbPath` in `startos/main.ts`; re-check the image's config (`docker buildx imagetools inspect itzg/rcon@<digest> --format '{{json .Image}}'`) against the `WORKDIR`, `ENV` and `ENTRYPOINT` the Dockerfile restates. Its `apply-patches.js` throws when a snippet no longer matches, which is deliberate — a silently unpatched rcon-web-admin has a `pushState` that takes the page down and a dropdown that renders empty. Re-derive the patch rather than dropping it.
 

@@ -245,7 +245,7 @@ const dict = {
 
   // actions/setup/modLoader.ts — Java runtime selection
   'Java Version': 488,
-  'The Java the server runs on. Pick the one the loader or pack was built for; any but Java 25 downloads on first start.\n- Java 25: built into the server\n- Java 21: NeoForge and current Fabric\n- Java 17: loaders for Minecraft 1.17 to 1.20\n- Java 8: older packs, such as Forge 1.12.2': 489,
+  'The Java the server runs on. Pick the one the loader or pack was built for; any but Java 25 downloads on first start.\n- Java 25: built into the server; Minecraft 26.x and its loaders\n- Java 21: loaders for Minecraft 1.20.5 to 1.21.x\n- Java 17: loaders for Minecraft 1.17 to 1.20.4\n- Java 8: older packs, such as Forge 1.12.2': 489,
   'Java 25': 490,
   'Java 21': 491,
   'Java 17': 492,
@@ -254,8 +254,8 @@ const dict = {
   // actions/setup/modLoader.ts — loader build pin
   'NeoForge Version': 494,
   'Fabric Loader Version': 495,
-  'Optional. The NeoForge build to install, e.g. "21.8.54". It must be a build for the Minecraft version above. Leave empty to install the newest build for that version, re-checked on every start. NeoForge refuses clients on a different build, so pin it once players are set up.': 496,
-  'Optional. The Fabric Loader build to install, e.g. "0.19.5". Leave empty to install the newest build, re-checked on every start. Pin it to keep the server on one build across restarts.': 497,
+  'Optional. The NeoForge build to install, e.g. "26.3.0.119". It must be a build for the Minecraft version above. Leave empty to install the newest build for that version, re-checked on every start. NeoForge refuses clients on a different build, so pin it once players are set up.': 496,
+  'Optional. The Fabric Loader build to install, e.g. "0.20.1". Leave empty to install the newest build, re-checked on every start. Pin it to keep the server on one build across restarts.': 497,
 } as const
 
 /**
