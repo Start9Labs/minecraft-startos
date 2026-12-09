@@ -1,10 +1,10 @@
 import { FileHelper, z } from '@start9labs/start-sdk'
 import { sdk } from '../sdk'
 import { gamePort, rconPort } from '../utils'
+import { defaultLevelName } from './store.json'
 
 export const defaultGameMode = 'survival' as const
 export const defaultDifficulty = 'normal' as const
-export const defaultLevelName = 'world'
 export const defaultLevelSeed = ''
 export const defaultViewDistance = 10
 export const defaultSimulationDistance = 10
@@ -35,6 +35,7 @@ const shape = z.looseObject({
   difficulty: z
     .enum(['peaceful', 'easy', 'normal', 'hard'])
     .catch(defaultDifficulty),
+  // Launch values, not the selected world or its saved seed.
   'level-name': z.string().min(1).catch(defaultLevelName),
   'level-seed': z.string().catch(defaultLevelSeed),
   'view-distance': iniNum

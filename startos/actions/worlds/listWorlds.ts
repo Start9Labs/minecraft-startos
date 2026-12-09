@@ -1,7 +1,10 @@
+import { describeEngine } from '../../engines'
 import {
   defaultLevelName,
-  serverProperties,
-} from '../../fileModels/server.properties'
+  type Engine,
+  storeJson,
+  worldSettings,
+} from '../../fileModels/store.json'
 import { i18n } from '../../i18n'
 import { sdk } from '../../sdk'
 import { actionRow } from '../../utils'
@@ -22,16 +25,27 @@ const toWorldDetailRows = (
   world: Awaited<ReturnType<typeof listWorldSummaries>>[number],
   index: number,
   configuredWorld: string,
+  engine: Engine | null | undefined,
 ) => {
   const worldPrefix = `World ${index + 1} (${world.name})`
 
-  return [
+  const rows = [
     actionRow(
       worldPrefix,
       world.name === configuredWorld
         ? i18n('Configured world')
-        : i18n('Saved world'),
+        : world.generated
+          ? i18n('Saved world')
+          : i18n('Staged world'),
     ),
+    actionRow(
+      `${worldPrefix} - ${i18n('Engine')}`,
+      engine ? describeEngine(engine) : i18n('None — use Set World Engine'),
+    ),
+  ]
+  if (!world.generated) return rows
+  return [
+    ...rows,
     actionRow(
       `${worldPrefix} - ${i18n('Created (Filesystem)')}`,
       formatDate(world.createdAt),
@@ -80,7 +94,7 @@ export const listWorlds = sdk.Action.withoutInput(
   async () => ({
     name: i18n('List Worlds'),
     description: i18n(
-      'List saved worlds with metadata and show which world is currently configured',
+      'List saved and staged worlds with their engines and show which world is configured',
     ),
     warning: null,
     allowedStatuses: 'any',
@@ -88,11 +102,11 @@ export const listWorlds = sdk.Action.withoutInput(
     visibility: 'enabled',
   }),
   async () => {
-    const props = await serverProperties.read().once()
-    const configuredWorld = props?.['level-name'] ?? defaultLevelName
-    const worlds = await listWorldSummaries()
+    const store = await storeJson.read().once()
+    const configuredWorld = store?.selectedWorld ?? defaultLevelName
+    const worlds = await listWorldSummaries(store)
     const hasConfiguredWorld = worlds.some(
-      (world) => world.name === configuredWorld,
+      (world) => world.name === configuredWorld && world.generated,
     )
 
     if (worlds.length === 0) {
@@ -134,7 +148,12 @@ export const listWorlds = sdk.Action.withoutInput(
               : i18n('No matching folder exists yet.'),
           ),
           ...worlds.flatMap((world, index) =>
-            toWorldDetailRows(world, index, configuredWorld),
+            toWorldDetailRows(
+              world,
+              index,
+              configuredWorld,
+              worldSettings(store, world.name)?.engine,
+            ),
           ),
         ],
       },

@@ -1,21 +1,19 @@
-import { serverProperties } from '../../fileModels/server.properties'
+import { storeJson, worldSettings } from '../../fileModels/store.json'
+import { engineBootError } from '../../engines'
 import { i18n } from '../../i18n'
 import { sdk } from '../../sdk'
-import { listWorldNames } from '../../worlds'
+import {
+  listKnownWorldNames,
+  selectWorldForStart,
+  toWorldSelectValues,
+} from '../../worlds'
 
 const { InputSpec, Value } = sdk
 
-const noWorldsOption = '__no-worlds__'
-
-const toWorldSelectValues = (worldNames: string[]) =>
-  worldNames.reduce<Record<string, string>>((values, worldName) => {
-    values[worldName] = worldName
-    return values
-  }, {})
-
 const inputSpec = InputSpec.of({
-  worldName: Value.dynamicSelect(async () => {
-    const worldNames = await listWorldNames()
+  worldName: Value.dynamicSelect<Record<string, string>>(async () => {
+    const store = await storeJson.read().once()
+    const worldNames = await listKnownWorldNames(store)
 
     if (worldNames.length === 0) {
       return {
@@ -24,10 +22,8 @@ const inputSpec = InputSpec.of({
           'No existing world save folders were found. Start the server once to create one.',
         ),
         warning: null,
-        default: noWorldsOption,
-        values: {
-          [noWorldsOption]: i18n('No world saves found'),
-        },
+        default: null,
+        values: {},
         disabled: i18n('No world saves found.'),
       }
     }
@@ -35,7 +31,7 @@ const inputSpec = InputSpec.of({
     return {
       name: i18n('World Save'),
       description: i18n(
-        'Switching restarts the server. The current world stays saved.',
+        "Switching restarts the server on the world's own engine. The current world stays saved.",
       ),
       warning: null,
       default: worldNames[0],
@@ -49,7 +45,7 @@ export const selectWorld = sdk.Action.withInput(
   'select-world',
   async () => ({
     name: i18n('Select World'),
-    description: i18n('Switch the configured world to an existing saved world'),
+    description: i18n('Switch the configured world to a saved or staged world'),
     warning: null,
     allowedStatuses: 'any',
     group: i18n('Worlds'),
@@ -58,19 +54,8 @@ export const selectWorld = sdk.Action.withInput(
   inputSpec,
   async () => undefined,
   async ({ effects, input }) => {
-    if (input.worldName === noWorldsOption) {
-      return {
-        version: '1',
-        title: i18n('No Saved Worlds Found'),
-        message: i18n(
-          'No existing world save folders were found. Start the server once to create one.',
-        ),
-        result: null,
-      }
-    }
-
-    const props = await serverProperties.read().once()
-    if (!props) {
+    const store = await storeJson.read().once()
+    if (!store) {
       return {
         version: '1',
         title: i18n('Error'),
@@ -79,7 +64,7 @@ export const selectWorld = sdk.Action.withInput(
       }
     }
 
-    if (props['level-name'] === input.worldName) {
+    if (store.selectedWorld === input.worldName) {
       return {
         version: '1',
         title: i18n('World Already Selected'),
@@ -88,7 +73,7 @@ export const selectWorld = sdk.Action.withInput(
       }
     }
 
-    const worldNames = await listWorldNames()
+    const worldNames = await listKnownWorldNames(store)
     if (!worldNames.includes(input.worldName)) {
       return {
         version: '1',
@@ -98,10 +83,21 @@ export const selectWorld = sdk.Action.withInput(
       }
     }
 
-    await serverProperties.merge(effects, {
-      'level-name': input.worldName,
-    })
+    const engine = worldSettings(store, input.worldName)?.engine
+    if (!engine) {
+      return {
+        version: '1',
+        title: i18n('World Has No Engine'),
+        message: i18n(
+          'The world "${world}" has no engine yet. Set one with Set World Engine, then select it.',
+          { world: input.worldName },
+        ),
+        result: null,
+      }
+    }
 
-    await effects.restart()
+    const error = await engineBootError(input.worldName, engine)
+    if (error) throw new Error(error)
+    await selectWorldForStart(effects, input.worldName)
   },
 )

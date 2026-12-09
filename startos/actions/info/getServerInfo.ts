@@ -1,5 +1,5 @@
 import { serverProperties } from '../../fileModels/server.properties'
-import { storeJson } from '../../fileModels/store.json'
+import { storeJson, worldSettings } from '../../fileModels/store.json'
 import { i18n } from '../../i18n'
 import { sdk } from '../../sdk'
 import { actionRow, minecraftDaemonId } from '../../utils'
@@ -29,9 +29,10 @@ export const getServerInfo = sdk.Action.withoutInput(
 
     const status = await sdk.getStatus(effects).once()
     const serverCheck = status?.health[minecraftDaemonId]
+    const engine = worldSettings(store, store.selectedWorld)?.engine
     const mods =
-      store.modLoader === 'neoforge' || store.modLoader === 'fabric'
-        ? store.mods
+      engine?.loader === 'neoforge' || engine?.loader === 'fabric'
+        ? engine.mods
             .map(({ slug, version }) =>
               version ? `${slug} (${version})` : slug,
             )

@@ -1,35 +1,29 @@
 import { rm } from 'node:fs/promises'
-import { serverProperties } from '../../fileModels/server.properties'
+import { storeJson, worldSettings } from '../../fileModels/store.json'
+import { enginePackPath } from '../../engines'
 import { i18n } from '../../i18n'
+import { removePackFile } from '../../modpacks'
 import { sdk } from '../../sdk'
-import { listWorldNames } from '../../worlds'
+import {
+  listKnownWorldNames,
+  toWorldSelectValues,
+  worldExists,
+} from '../../worlds'
 
 const { InputSpec, Value } = sdk
 
-const noWorldsOption = '__no-worlds__'
-
-const toWorldSelectValues = (worldNames: string[]) =>
-  worldNames.reduce<Record<string, string>>((values, worldName) => {
-    values[worldName] = worldName
-    return values
-  }, {})
-
-const isErrnoException = (error: unknown): error is NodeJS.ErrnoException =>
-  typeof error === 'object' && error !== null && 'code' in error
-
 const inputSpec = InputSpec.of({
-  worldName: Value.dynamicSelect(async () => {
-    const worldNames = await listWorldNames()
+  worldName: Value.dynamicSelect<Record<string, string>>(async () => {
+    const store = await storeJson.read().once()
+    const worldNames = await listKnownWorldNames(store)
 
     if (worldNames.length === 0) {
       return {
         name: i18n('World Save'),
         description: i18n('No world saves are currently available to delete.'),
         warning: null,
-        default: noWorldsOption,
-        values: {
-          [noWorldsOption]: i18n('No world saves found'),
-        },
+        default: null,
+        values: {},
         disabled: i18n('No world saves found.'),
       }
     }
@@ -60,7 +54,7 @@ export const deleteWorld = sdk.Action.withInput(
   async () => ({
     name: i18n('Delete World'),
     description: i18n(
-      'Permanently delete an unused world save folder (service must be stopped)',
+      'Permanently delete an unused world (service must be stopped)',
     ),
     warning: i18n(
       'This action permanently deletes world data and cannot be undone. Back up first if needed.',
@@ -71,16 +65,7 @@ export const deleteWorld = sdk.Action.withInput(
   }),
   inputSpec,
   async () => undefined,
-  async ({ input }) => {
-    if (input.worldName === noWorldsOption) {
-      return {
-        version: '1',
-        title: i18n('No Saved Worlds Found'),
-        message: i18n('No world save folders were found to delete.'),
-        result: null,
-      }
-    }
-
+  async ({ effects, input }) => {
     if (input.confirmation.trim() !== 'DELETE') {
       return {
         version: '1',
@@ -90,8 +75,8 @@ export const deleteWorld = sdk.Action.withInput(
       }
     }
 
-    const props = await serverProperties.read().once()
-    if (!props) {
+    const store = await storeJson.read().once()
+    if (!store) {
       return {
         version: '1',
         title: i18n('Error'),
@@ -100,7 +85,7 @@ export const deleteWorld = sdk.Action.withInput(
       }
     }
 
-    if (input.worldName === props['level-name']) {
+    if (input.worldName === store.selectedWorld) {
       return {
         version: '1',
         title: i18n('Cannot Delete Configured World'),
@@ -111,7 +96,7 @@ export const deleteWorld = sdk.Action.withInput(
       }
     }
 
-    const worldNames = await listWorldNames()
+    const worldNames = await listKnownWorldNames(store)
     if (!worldNames.includes(input.worldName)) {
       return {
         version: '1',
@@ -121,22 +106,19 @@ export const deleteWorld = sdk.Action.withInput(
       }
     }
 
-    try {
+    if (await worldExists(input.worldName)) {
       await rm(sdk.volumes.main.subpath(input.worldName), {
         recursive: true,
-        force: false,
+        force: true,
       })
-    } catch (error) {
-      if (isErrnoException(error) && error.code === 'ENOENT') {
-        return {
-          version: '1',
-          title: i18n('World Not Found'),
-          message: `World save "${input.worldName}" was not found.`,
-          result: null,
-        }
-      }
-
-      throw error
     }
+    const settings = worldSettings(store, input.worldName)
+    await storeJson.update(effects, (store) => {
+      if (!store) return null
+      const { [input.worldName]: _deleted, ...worlds } = store.worlds
+      return { ...store, worlds }
+    })
+    const pack = enginePackPath(settings?.engine ?? null)
+    if (pack) await removePackFile(pack)
   },
 )

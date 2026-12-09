@@ -2,7 +2,6 @@ export const DEFAULT_LANG = 'en_US'
 
 const dict = {
   // main.ts
-  'Configuration not found. Please restart the service.': 1,
   'Minecraft Server': 2,
   'Minecraft server is ready': 3,
   'Minecraft server is not ready': 4,
@@ -25,7 +24,6 @@ const dict = {
   Setup: 40,
   Worlds: 41,
   Info: 42,
-  Whitelist: 43,
 
   // actions/configureServer.ts
   'Configure Server': 100,
@@ -77,12 +75,9 @@ const dict = {
 
   // actions/setup/modLoader.ts
   'Mod Loader': 150,
-  'Choose vanilla, NeoForge, Fabric, or a Modrinth modpack, and install mods': 151,
-  'Changing the loader, Minecraft version, or Java swaps the server engine. Existing worlds may not load — create a new world after switching. For hand-picked mods, every player needs the same loader and Minecraft version plus the client-required mods at matching versions. For a modpack, every player needs the matching client pack. Modded servers also need more memory — set Standard or High under Configure Server.': 152,
   'Vanilla (no mods) — default': 154,
   'NeoForge (recommended for mods)': 155,
   Fabric: 156,
-  'Minecraft version for the modded server. It must be supported by the loader, the mods, and the chosen Java. Every client must run this version.': 157,
   Mods: 158,
   'Mods to install from Modrinth. Dependencies download automatically. Every client must install the client-required mods at matching versions.': 159,
   'Modrinth Project Slug': 160,
@@ -97,7 +92,7 @@ const dict = {
 
   // actions/listWorlds.ts
   'List Worlds': 200,
-  'List saved worlds with metadata and show which world is currently configured': 201,
+  'List saved and staged worlds with their engines and show which world is configured': 201,
   'No Saved Worlds Found': 202,
   'No world save folders were detected yet. Use Create World to stage a new world, then start the service to generate it.': 203,
   'Configured World': 204,
@@ -122,7 +117,6 @@ const dict = {
 
   // actions/createWorld.ts
   'Create World': 240,
-  'Create a new world by selecting a new world name and optional seed': 241,
   'New World Name': 243,
   'The save folder name for the new world, which the server generates on its next start.': 244,
   'World Seed (Optional)': 245,
@@ -131,30 +125,28 @@ const dict = {
   Error: 248,
   'Configuration not found.': 249,
   'Invalid World Name': 250,
-  'World name must be 1-128 characters, cannot be "." or "..", and cannot contain slashes.': 251,
+  'World name must be 1–128 characters, cannot be a reserved name, and cannot contain slashes.': 251,
   'World Already Exists': 252,
-  'A saved world with this name already exists. Use Select World to switch to it.': 253,
+  'A world or another file already uses this name. Choose a different name or use Select World to switch to an existing world.': 253,
 
   // actions/selectWorld.ts
   'Select World': 280,
-  'Switch the configured world to an existing saved world': 281,
+  'Switch the configured world to a saved or staged world': 281,
   'World Save': 283,
   'No existing world save folders were found. Start the server once to create one.': 284,
   'No world saves found': 285,
   'No world saves found.': 286,
-  'Switching restarts the server. The current world stays saved.': 287,
   'World Already Selected': 288,
   'World Not Found': 289,
 
   // actions/deleteWorld.ts
   'Delete World': 300,
-  'Permanently delete an unused world save folder (service must be stopped)': 301,
+  'Permanently delete an unused world (service must be stopped)': 301,
   'This action permanently deletes world data and cannot be undone. Back up first if needed.': 302,
   'No world saves are currently available to delete.': 303,
   'The world in use cannot be deleted; switch away from it with Select World first.': 304,
   'Deleting a world is permanent and cannot be undone.': 305,
   'Type DELETE to Confirm': 306,
-  'No world save folders were found to delete.': 308,
   'Confirmation Required': 309,
   'Type DELETE exactly to confirm world deletion.': 310,
   'Cannot Delete Configured World': 311,
@@ -223,10 +215,8 @@ const dict = {
 
   // actions/setup/modLoader.ts — Modrinth modpack support
   'Modpack Source': 468,
-  'Where to get the pack.\n- Modrinth project or URL: a Modrinth project is checked for a new version on every start; a direct .mrpack link is downloaded once and cached\n- Upload a .mrpack file: a pack exported from a launcher, kept on the server': 469,
   'Modrinth project or URL': 470,
   Modpack: 471,
-  'A Modrinth modpack slug or project ID, a project page URL, a version page URL (to pin one version), or a direct URL to a .mrpack file.': 472,
   'Upload a .mrpack file': 473,
   'Modpack File': 474,
   'A .mrpack exported from a launcher. Uploads are limited to 512 MiB and kept on the server volume. Leave empty to keep the pack already uploaded and change only the options below.': 475,
@@ -235,21 +225,9 @@ const dict = {
   'Modrinth Modpack (installs mods, configs and loader together)': 478,
   '- Vanilla: plain Minecraft, no mods\n- NeoForge: NeoForge with mods you pick from Modrinth\n- Fabric: Fabric with mods you pick from Modrinth\n- Modrinth Modpack: a ready-made pack, installing its mods, configs and loader build together': 479,
   'Force Re-sync': 480,
-  'Turn on when a pack has changed without its source changing. Modrinth project sources are checked on start, but direct .mrpack URLs stay cached unless Force Re-sync is enabled. Uploaded packs remain on the volume. Force Re-sync stays enabled until you turn it off.': 481,
   'Choose a .mrpack file to upload, or give a URL instead.': 482,
-  'The uploaded modpack exceeds the 512 MiB limit.': 483,
   'Exclude Files must be no larger than 64 KiB.': 484,
-  'The uploaded file is not a valid Modrinth modpack. It must contain a valid root modrinth.index.json for Minecraft.': 485,
-  'Enter a Modrinth project ID, slug, or HTTP(S) URL.': 486,
-  'This Modrinth modpack has no supported mod loader. Choose a Forge, NeoForge, Fabric, or Quilt pack.': 487,
-
-  // actions/setup/modLoader.ts — Java runtime selection
-  'Java Version': 488,
-  'The Java the server runs on. Pick the one the loader or pack was built for; any but Java 25 downloads on first start.\n- Java 25: built into the server; Minecraft 26.x and its loaders\n- Java 21: loaders for Minecraft 1.20.5 to 1.21.x\n- Java 17: loaders for Minecraft 1.17 to 1.20.4\n- Java 8: older packs, such as Forge 1.12.2': 489,
-  'Java 25': 490,
-  'Java 21': 491,
-  'Java 17': 492,
-  'Java 8': 493,
+  'Choose a modpack that specifies exactly one loader: Forge, NeoForge, Fabric, or Quilt.': 487,
 
   // actions/setup/modLoader.ts — loader build pin
   'NeoForge Version': 494,
@@ -260,7 +238,6 @@ const dict = {
   // serverStatus.ts, getServerInfo.ts, modLoader.ts (status at a glance)
   Vanilla: 500,
   'Modrinth Modpack': 501,
-  'uploaded .mrpack': 502,
   'Modpack ${name}': 503,
   '1 configured mod': 504,
   '${count} configured mods': 505,
@@ -288,6 +265,42 @@ const dict = {
   'Loading world "${name}"': 528,
   'Preparing spawn area (${percent}%)': 529,
   'Started in ${seconds}s, waiting for RCON': 530,
+
+  // engines (per-world engine model)
+  'A Modrinth modpack slug or project ID, a project page URL (its newest release), a version page URL (that version), or a direct URL to a .mrpack file.': 542,
+  'A world can move to a newer Minecraft version or loader build, change its mods, or go from Vanilla to a mod loader or modpack. Anything else needs a new world from Create World. For hand-picked mods, every player needs the same loader and Minecraft version plus the client-required mods at matching versions. For a modpack, every player needs the matching client pack. Modded servers also need more memory — set Standard or High under Configure Server.': 543,
+  'Choose a world without an engine. If it has a save, its engine must run the Minecraft version it was last saved by, or a newer one.': 544,
+  "Change the configured world's loader, Minecraft version, or mods": 545,
+  'Choose an engine for the world "${world}" before starting the server': 546,
+  'Choose the loader, Minecraft version, and mods for a world that has none yet': 547,
+  'Could not download the modpack: HTTP ${status}.': 548,
+  'Create a new world with its own loader, Minecraft version, and mods': 549,
+  Engine: 550,
+  'Enter a Minecraft release number, such as ${example}.': 551,
+  'Every world already has an engine.': 552,
+  'Minecraft version for the modded server. It must be supported by the loader and the mods. The server runs on the Java this version needs. Every client must run this version.': 553,
+  'Modrinth could not be reached: HTTP ${status}.': 554,
+  'No Modrinth modpack was found for "${source}".': 555,
+  'None — use Set World Engine': 557,
+  'Set World Engine': 558,
+  "Switching restarts the server on the world's own engine. The current world stays saved.": 559,
+  'The modpack "${name}" has no release to install. Give the page URL of the version you want.': 560,
+  'The modpack exceeds the 512 MiB limit.': 561,
+  'The modpack is not a valid Modrinth modpack. It must contain a valid root modrinth.index.json for Minecraft.': 562,
+  'The world "${world}" already has an engine, or does not exist.': 563,
+  'The world "${world}" has no engine yet. Set one with Set World Engine, then select it.': 564,
+  'The world "${world}" has no engine yet. Set one with Set World Engine.': 565,
+  'The world "${world}" has no engine. Choose one with Set World Engine.': 566,
+  'The world "${world}" is on Minecraft ${floor}, and Minecraft ${target} cannot safely open it. Use Create World to start a world on ${target}.': 567,
+  'The world "${world}" runs on ${current}. Moving it to ${next} can break it; use Create World to start a world on ${next}.': 568,
+  'This NeoForge build is for Minecraft ${target}. Choose that Minecraft version or a different NeoForge build.': 569,
+  'Turn on to reinstall the pack on every start, for example after editing Exclude Files. It stays enabled until you turn it off.': 570,
+  'Where to get the pack. A Modrinth pack is pinned to one version when saved; save a project again to move to its newest release. A direct .mrpack link is downloaded once and kept, like an upload.': 571,
+  'World Has No Engine': 572,
+  'Cannot determine the Minecraft release that last saved "${world}".': 573,
+  'Stop Minecraft before changing the engine of a world that is still generating.': 574,
+  'Staged world': 575,
+  'The modpack request took too long. Download the .mrpack and upload it instead.': 576,
 } as const
 
 /**

@@ -1,15 +1,21 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { z, type T } from '@start9labs/start-sdk'
 import * as yauzl from 'yauzl'
-import { uploadedModpackSubpath } from './fileModels/store.json'
+import {
+  modpackFolder,
+  type ModpackSource,
+  type PackLoader,
+} from './fileModels/store.json'
 import { i18n } from './i18n'
+import { neoForgeVersionError } from './engines'
 import { sdk } from './sdk'
 
 export const maximumUploadBytes = 512 * 1024 * 1024
 const maximumIndexBytes = 16 * 1024 * 1024
+// StartOS allows 120 seconds for the entire action.
+const packRequestTimeoutMs = 90_000
 const indexFilename = 'modrinth.index.json'
 
 const nonEmptyString = z.string().min(1)
@@ -56,15 +62,13 @@ const modpackFileSchema = z
       .optional(),
   })
   .passthrough()
-const dependenciesSchema = z
-  .object({
-    minecraft: nonEmptyString,
-    forge: nonEmptyString.optional(),
-    neoforge: nonEmptyString.optional(),
-    'fabric-loader': nonEmptyString.optional(),
-    'quilt-loader': nonEmptyString.optional(),
-  })
-  .strict()
+export const packDependenciesSchema = z.looseObject({
+  minecraft: nonEmptyString,
+  forge: nonEmptyString.optional(),
+  neoforge: nonEmptyString.optional(),
+  'fabric-loader': nonEmptyString.optional(),
+  'quilt-loader': nonEmptyString.optional(),
+})
 const modpackIndexSchema = z
   .object({
     formatVersion: z.literal(1),
@@ -73,7 +77,7 @@ const modpackIndexSchema = z
     name: nonEmptyString,
     summary: z.string().optional(),
     files: z.array(modpackFileSchema),
-    dependencies: dependenciesSchema,
+    dependencies: packDependenciesSchema.strict(),
   })
   .passthrough()
 const installerManifestSchema = z
@@ -138,34 +142,70 @@ const readIndexEntry = (
     })
   })
 
-class UnsupportedModpackLoaderError extends Error {}
+type PackIndex = {
+  minecraftVersion: string
+  packName: string
+  packLoader: PackLoader
+}
 
-const validateModpack = async (path: string): Promise<void> => {
+type ResolvedPack<S extends ModpackSource> = PackIndex & { source: S }
+
+type FilePackSource = Extract<ModpackSource, { kind: 'file' }>
+type ModrinthPackSource = Extract<ModpackSource, { kind: 'modrinth' }>
+
+export const packLoaderFromDependencies = (
+  dependencies: z.infer<typeof packDependenciesSchema>,
+): PackLoader | null => {
+  const loaders: [PackLoader, string | undefined][] = [
+    ['forge', dependencies.forge],
+    ['neoforge', dependencies.neoforge],
+    ['fabric', dependencies['fabric-loader']],
+    ['quilt', dependencies['quilt-loader']],
+  ]
+  const installed = loaders.filter(([, version]) => version)
+  return installed.length === 1 ? installed[0][0] : null
+}
+
+const invalidPack = () =>
+  new Error(
+    i18n(
+      'The modpack is not a valid Modrinth modpack. It must contain a valid root modrinth.index.json for Minecraft.',
+    ),
+  )
+
+/** Reads the Minecraft release and loader that the installer gets from the archive. */
+const readPackIndex = async (path: string): Promise<PackIndex> => {
   let zip: yauzl.ZipFile | undefined
+  let index: z.infer<typeof modpackIndexSchema>
   try {
     zip = await openZip(path)
     const entry = await findIndexEntry(zip)
-    const index: unknown = JSON.parse(
-      (await readIndexEntry(zip, entry)).toString(),
+    index = modpackIndexSchema.parse(
+      JSON.parse((await readIndexEntry(zip, entry)).toString()),
     )
-    const { dependencies } = modpackIndexSchema.parse(index)
-    if (
-      !dependencies.forge &&
-      !dependencies.neoforge &&
-      !dependencies['fabric-loader'] &&
-      !dependencies['quilt-loader']
-    ) {
-      throw new UnsupportedModpackLoaderError()
-    }
+  } catch {
+    throw invalidPack()
   } finally {
     zip?.close()
   }
-}
-
-const sha256File = async (path: string): Promise<string> => {
-  const hash = createHash('sha256')
-  for await (const chunk of createReadStream(path)) hash.update(chunk)
-  return hash.digest('hex')
+  const packLoader = packLoaderFromDependencies(index.dependencies)
+  if (!packLoader) {
+    throw new Error(
+      i18n(
+        'Choose a modpack that specifies exactly one loader: Forge, NeoForge, Fabric, or Quilt.',
+      ),
+    )
+  }
+  const error = neoForgeVersionError(
+    index.dependencies.minecraft,
+    index.dependencies.neoforge,
+  )
+  if (error) throw new Error(error)
+  return {
+    minecraftVersion: index.dependencies.minecraft,
+    packName: index.name,
+    packLoader,
+  }
 }
 
 const isMissing = (error: unknown): boolean =>
@@ -223,90 +263,213 @@ export const removeTrackedMods = async (
   }
 }
 
-export const replaceUploadedModpack = async (
+const packTooLarge = () =>
+  new Error(i18n('The modpack exceeds the 512 MiB limit.'))
+
+const resolvePackArchive = async <S extends ModpackSource>(
+  archive: string,
+  source: S,
+): Promise<ResolvedPack<S>> => {
+  if ((await fs.stat(archive)).size > maximumUploadBytes) throw packTooLarge()
+  return { ...(await readPackIndex(archive)), source }
+}
+
+export const resolveLocalPack = (path: string) =>
+  resolvePackArchive(sdk.volumes.main.subpath(path), { kind: 'file', path })
+
+const storePackFile = async (
+  staged: string,
+): Promise<ResolvedPack<FilePackSource>> => {
+  const path = `${modpackFolder}/${randomUUID()}.mrpack`
+  const pack = await resolvePackArchive(staged, { kind: 'file', path } as const)
+  const destination = sdk.volumes.main.subpath(path)
+  await fs.mkdir(dirname(destination), { recursive: true })
+  // The image skips recursive chown when the volume already has its owner.
+  const { uid, gid } = await fs.stat(sdk.volumes.main.subpath(''))
+  await fs.chown(staged, uid, gid)
+  await fs.rename(staged, destination)
+  return pack
+}
+
+export const storeUploadedPack = async (
   file: T.UploadedFile,
-  persist: (uploadHash: string) => Promise<void>,
-): Promise<void> => {
-  const uploadedPath = sdk.volumes.main.subpath(file.path)
-  const destination = sdk.volumes.main.subpath(uploadedModpackSubpath)
-  const temporary = `${destination}.${randomUUID()}.tmp`
-  const backup = `${destination}.${randomUUID()}.bak`
-  let hasBackup = false
-  let promoted = false
-
+): Promise<ResolvedPack<FilePackSource>> => {
+  const uploaded = sdk.volumes.main.subpath(file.path)
   try {
-    await fs.mkdir(dirname(destination), { recursive: true })
-    await fs.rename(uploadedPath, temporary)
-    const staged = await fs.stat(temporary)
-    if (staged.size > maximumUploadBytes) {
-      throw new Error(i18n('The uploaded modpack exceeds the 512 MiB limit.'))
-    }
+    const staged = await fs.stat(uploaded)
     if (!staged.isFile() || staged.size !== file.commitment.size) {
-      throw new Error(
-        i18n(
-          'The uploaded file is not a valid Modrinth modpack. It must contain a valid root modrinth.index.json for Minecraft.',
-        ),
-      )
+      throw invalidPack()
     }
-
-    try {
-      await validateModpack(temporary)
-    } catch (error) {
-      if (error instanceof UnsupportedModpackLoaderError) {
-        throw new Error(
-          i18n(
-            'This Modrinth modpack has no supported mod loader. Choose a Forge, NeoForge, Fabric, or Quilt pack.',
-          ),
-        )
-      }
-      throw new Error(
-        i18n(
-          'The uploaded file is not a valid Modrinth modpack. It must contain a valid root modrinth.index.json for Minecraft.',
-        ),
-      )
-    }
-    const uploadHash = await sha256File(temporary)
-    // The image skips recursive chown when the volume already has its owner.
-    const { uid, gid } = await fs.stat(sdk.volumes.main.subpath(''))
-    await fs.chown(temporary, uid, gid)
-
-    try {
-      await fs.rename(destination, backup)
-      hasBackup = true
-    } catch (error) {
-      if (!isMissing(error)) throw error
-    }
-    await fs.rename(temporary, destination)
-    promoted = true
-
-    try {
-      await persist(uploadHash)
-    } catch (error) {
-      promoted = false
-      if (hasBackup) {
-        try {
-          await fs.rm(destination, { force: true })
-        } finally {
-          await fs.rename(backup, destination)
-          hasBackup = false
-        }
-      } else {
-        await fs.rm(destination, { force: true })
-      }
-      throw error
-    }
-
-    if (hasBackup) {
-      await fs.rm(backup, { force: true })
-      hasBackup = false
-    }
+    return await storePackFile(uploaded)
   } finally {
-    if (!promoted && hasBackup) {
-      await fs.rename(backup, destination)
-      hasBackup = false
+    await fs.rm(uploaded, { force: true })
+  }
+}
+
+const withDownloadedArchive = async <T>(
+  url: string,
+  signal: AbortSignal,
+  read: (path: string) => Promise<T>,
+): Promise<T> => {
+  const staged = sdk.volumes.main.subpath(`.download-${randomUUID()}.mrpack`)
+  try {
+    const res = await fetch(url, { signal })
+    if (!res.ok || !res.body) {
+      throw new Error(
+        i18n('Could not download the modpack: HTTP ${status}.', {
+          status: res.status,
+        }),
+      )
     }
-    await fs.rm(temporary, { force: true })
-    if (!hasBackup) await fs.rm(backup, { force: true })
-    await fs.rm(uploadedPath, { force: true })
+    const body = res.body as unknown as AsyncIterable<Uint8Array>
+    async function* boundedBody() {
+      let size = 0
+      for await (const chunk of body) {
+        size += chunk.length
+        if (size > maximumUploadBytes) throw packTooLarge()
+        yield chunk
+      }
+    }
+    await fs.writeFile(staged, boundedBody(), { flag: 'wx', signal })
+    signal.throwIfAborted()
+    return await read(staged)
+  } finally {
+    await fs.rm(staged, { force: true })
+  }
+}
+
+export const removePackFile = (path: string) =>
+  fs.rm(sdk.volumes.main.subpath(path), { force: true })
+
+type ModrinthRef = { kind: 'modrinth'; project: string; version?: string }
+type PackRef = ModrinthRef | { kind: 'direct'; url: string }
+
+export const parsePackRef = (source: string): PackRef | null => {
+  if (!source) return null
+  if (!/^https?:\/\//i.test(source))
+    return { kind: 'modrinth', project: source }
+  try {
+    const url = new URL(source)
+    if (!/^(www\.)?modrinth\.com$/i.test(url.hostname)) {
+      return { kind: 'direct', url: url.href }
+    }
+    const match = /^\/modpack\/([^/]+)(?:\/version\/([^/]+))?\/?$/.exec(
+      url.pathname,
+    )
+    if (!match) return null
+    return {
+      kind: 'modrinth',
+      project: decodeURIComponent(match[1]),
+      version: match[2] ? decodeURIComponent(match[2]) : undefined,
+    }
+  } catch {
+    return null
+  }
+}
+
+export const pinnedPackUrl = (source: ModrinthPackSource) =>
+  `https://modrinth.com/modpack/${source.project}/version/${source.versionId}`
+
+const modrinthApi = 'https://api.modrinth.com/v2'
+const modrinthProject = z.object({
+  id: nonEmptyString,
+  slug: nonEmptyString,
+  title: nonEmptyString,
+  project_type: z.string(),
+})
+const modrinthVersion = z.object({
+  id: nonEmptyString,
+  project_id: nonEmptyString,
+  version_type: z.string(),
+  files: z.array(z.object({ url: httpsUrl, primary: z.boolean() })).min(1),
+})
+
+const modrinthJson = async (
+  path: string,
+  signal: AbortSignal,
+): Promise<unknown | null> => {
+  const res = await fetch(`${modrinthApi}${path}`, {
+    headers: { 'User-Agent': 'Start9Labs/minecraft-startos' },
+    signal,
+  })
+  if (res.status === 404) return null
+  if (!res.ok) {
+    throw new Error(
+      i18n('Modrinth could not be reached: HTTP ${status}.', {
+        status: res.status,
+      }),
+    )
+  }
+  return res.json()
+}
+
+const notFound = (source: string) =>
+  new Error(i18n('No Modrinth modpack was found for "${source}".', { source }))
+
+const pinModrinthPack = async (
+  ref: ModrinthRef,
+  source: string,
+  signal: AbortSignal,
+): Promise<ResolvedPack<ModrinthPackSource>> => {
+  const project = modrinthProject.safeParse(
+    await modrinthJson(`/project/${encodeURIComponent(ref.project)}`, signal),
+  ).data
+  if (!project || project.project_type !== 'modpack') throw notFound(source)
+
+  const versionsPath = `/project/${encodeURIComponent(project.id)}/version`
+  const raw = await modrinthJson(
+    ref.version
+      ? `${versionsPath}/${encodeURIComponent(ref.version)}`
+      : versionsPath,
+    signal,
+  )
+  const candidates: unknown[] = ref.version
+    ? [raw]
+    : Array.isArray(raw)
+      ? raw
+      : []
+  const version = candidates
+    .map((v) => modrinthVersion.safeParse(v).data)
+    .find(
+      (v) =>
+        v?.project_id === project.id &&
+        (ref.version || v.version_type === 'release'),
+    )
+  if (!version) {
+    if (ref.version) throw notFound(source)
+    throw new Error(
+      i18n(
+        'The modpack "${name}" has no release to install. Give the page URL of the version you want.',
+        { name: project.title },
+      ),
+    )
+  }
+  // Match mc-image-helper's primary-file selection.
+  const file = version.files.find((f) => f.primary) ?? version.files[0]
+  return withDownloadedArchive(file.url, signal, (path) =>
+    resolvePackArchive(path, {
+      kind: 'modrinth',
+      project: project.slug,
+      versionId: version.id,
+    }),
+  )
+}
+
+/** Resolves a pinned Modrinth release or stores a direct archive. */
+export const resolveRemotePack = async (source: string) => {
+  const ref = parsePackRef(source)
+  if (!ref) throw notFound(source)
+  const signal = AbortSignal.timeout(packRequestTimeoutMs)
+  try {
+    return ref.kind === 'direct'
+      ? await withDownloadedArchive(ref.url, signal, storePackFile)
+      : await pinModrinthPack(ref, source, signal)
+  } catch (error) {
+    if (!signal.aborted) throw error
+    throw new Error(
+      i18n(
+        'The modpack request took too long. Download the .mrpack and upload it instead.',
+      ),
+    )
   }
 }

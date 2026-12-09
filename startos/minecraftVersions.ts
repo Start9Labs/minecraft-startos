@@ -1,7 +1,9 @@
 import { z } from '@start9labs/start-sdk'
-import type { StandaloneModLoader } from './fileModels/store.json'
+import type { JavaVersion, StandaloneModLoader } from './fileModels/store.json'
 
 const lookupTimeoutMs = 5_000
+// NeoForge ships Minecraft 1.20.1 under net.neoforged:forge.
+export const legacyNeoForgeMinecraftVersion = '1.20.1'
 const fabricGameVersions = z.array(
   z.object({ version: z.string().min(1), stable: z.boolean() }),
 )
@@ -34,8 +36,7 @@ const neoforgeVersions = async (): Promise<string[]> => {
       'https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge',
     ),
   )
-  // NeoForge ships Minecraft 1.20.1 under net.neoforged:forge.
-  const versions = new Set(['1.20.1'])
+  const versions = new Set([legacyNeoForgeMinecraftVersion])
   for (const build of body.versions) {
     const mc = neoforgeMinecraftVersion(build)
     if (mc) versions.add(mc)
@@ -58,3 +59,53 @@ export const supportedMinecraftVersions = async (
     return null
   }
 }
+
+const releaseParts = (version: string): number[] | null => {
+  const trimmed = version.trim()
+  if (!/^\d+(?:\.\d+){1,2}$/.test(trimmed)) return null
+  const parts = trimmed.split('.').map(Number)
+  return parts.every(Number.isSafeInteger) ? parts : null
+}
+
+export const isMinecraftRelease = (version: string): boolean =>
+  releaseParts(version) !== null
+
+const compareReleaseParts = (left: number[], right: number[]): number => {
+  for (let i = 0; i < Math.max(left.length, right.length); i++) {
+    const diff = (left[i] ?? 0) - (right[i] ?? 0)
+    if (diff) return Math.sign(diff)
+  }
+  return 0
+}
+
+/** Orders two release names; null when either is not a release number. */
+export const compareMinecraftVersions = (
+  a: string,
+  b: string,
+): number | null => {
+  const [left, right] = [releaseParts(a), releaseParts(b)]
+  return left && right ? compareReleaseParts(left, right) : null
+}
+
+// Mojang's javaVersion.majorVersion floors; Java 17 also runs 1.17's Java 16.
+const javaFloors: [number[], JavaVersion][] = [
+  [[26], 'java25'],
+  [[1, 20, 5], 'java21'],
+  [[1, 17], 'java17'],
+]
+
+export const javaForMinecraft = (version: string): JavaVersion | null => {
+  const release = releaseParts(version)
+  if (!release) return null
+  return (
+    javaFloors.find(
+      ([floor]) => compareReleaseParts(release, floor) >= 0,
+    )?.[1] ?? 'java8'
+  )
+}
+
+/** The release an exact NeoForge build installs, regardless of its qualifier. */
+export const neoforgeBuildMinecraftVersion = (
+  build: string | undefined,
+): string | null =>
+  build ? neoforgeMinecraftVersion(build.trim().split('-', 1)[0]) : null

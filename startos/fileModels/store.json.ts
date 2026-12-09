@@ -4,6 +4,7 @@ import { sdk } from '../sdk'
 export const defaultInitialMemory = '1G'
 export const defaultMaximumMemory = '2G'
 export const defaultWebAdminUsername = 'admin'
+export const defaultLevelName = 'world'
 
 export const modLoaderSchema = z.enum([
   'vanilla',
@@ -13,7 +14,9 @@ export const modLoaderSchema = z.enum([
 ])
 export type ModLoader = z.infer<typeof modLoaderSchema>
 export type StandaloneModLoader = Exclude<ModLoader, 'vanilla' | 'modpack'>
-export const defaultModLoader: ModLoader = 'vanilla'
+
+const packLoaderSchema = z.enum(['forge', 'neoforge', 'fabric', 'quilt'])
+export type PackLoader = z.infer<typeof packLoaderSchema>
 
 export const javaVersionSchema = z.enum(['java25', 'java21', 'java17', 'java8'])
 export type JavaVersion = z.infer<typeof javaVersionSchema>
@@ -23,23 +26,16 @@ export type JavaVersion = z.infer<typeof javaVersionSchema>
 export const vanillaVersion = '26.4'
 export const bundledJavaVersion: JavaVersion = 'java25'
 
-// The Mod Loader form's default Minecraft version. Both NeoForge and Fabric
+// The engine form's default Minecraft version for NeoForge and Fabric. Both
 // must have a stable build for it (see UPDATING.md).
 export const moddedDefaultVersion = '26.3'
 
-export const defaultJavaVersion: JavaVersion = 'java21'
-
 // A mod is a Modrinth project slug plus an optional version — a version
 // number, a Modrinth version ID, or a release channel (release/beta/alpha).
-// Older stores held a bare slug string; accept that and normalize it.
-export const modEntrySchema = z
-  .union([
-    z.string(),
-    z.looseObject({ slug: z.string(), version: z.string().optional() }),
-  ])
-  .transform((entry): { slug: string; version?: string } =>
-    typeof entry === 'string' ? { slug: entry } : entry,
-  )
+export const modEntrySchema = z.looseObject({
+  slug: z.string(),
+  version: z.string().optional(),
+})
 
 export type ModEntry = z.infer<typeof modEntrySchema>
 
@@ -53,39 +49,72 @@ const memorySchema = z
     maximum: defaultMaximumMemory,
   })
 
-export const uploadedModpackSubpath = 'start9/modpack.mrpack'
-export const uploadedModpackPath = `/data/${uploadedModpackSubpath}`
+// Pack files live on the volume under this folder, one per modpack world.
+export const modpackFolder = 'start9/modpacks'
 
-const modpackSchema = z
-  .looseObject({
-    source: z.string().catch(''),
+const modpackSourceSchema = z.discriminatedUnion('kind', [
+  z.looseObject({
+    kind: z.literal('modrinth'),
+    project: z.string().min(1),
+    versionId: z.string().min(1),
+  }),
+  z.looseObject({
+    kind: z.literal('file'),
+    path: z.string().min(1),
+  }),
+])
+
+// What a world runs on. Java is derived from minecraftVersion, never stored.
+export const engineSchema = z.discriminatedUnion('loader', [
+  z.looseObject({ loader: z.literal('vanilla') }),
+  z.looseObject({
+    loader: z.enum(['neoforge', 'fabric']),
+    minecraftVersion: z.string().min(1),
+    build: z.string().optional(),
+    mods: z.array(modEntrySchema).catch([]),
+  }),
+  z.looseObject({
+    loader: z.literal('modpack'),
+    minecraftVersion: z.string().min(1),
+    packName: z.string().min(1),
+    packLoader: packLoaderSchema,
+    source: modpackSourceSchema,
     excludeFiles: z.string().optional().catch(undefined),
     forceResync: z.boolean().catch(false),
-    uploadHash: z.string().optional().catch(undefined),
-  })
-  .catch({
-    source: '',
-    excludeFiles: undefined,
-    forceResync: false,
-    uploadHash: undefined,
-  })
+  }),
+])
+
+export type Engine = z.infer<typeof engineSchema>
+export type ModpackSource = z.infer<typeof modpackSourceSchema>
+
+const worldSettingsSchema = z.looseObject({
+  engine: engineSchema.nullable().catch(null),
+  // Creation intent, not the seed observed in a generated save.
+  seed: z.string().optional().catch(undefined),
+})
+
+export type WorldSettings = z.infer<typeof worldSettingsSchema>
 
 const storeConfigSchema = z.looseObject({
   memory: memorySchema,
   webAdminUsername: z.string().catch(defaultWebAdminUsername),
   webAdminPassword: z.string().optional().catch(undefined),
-  // Modded config (only used when modLoader !== 'vanilla'); see
-  // actions/setup/modLoader.ts and main.ts.
-  modLoader: modLoaderSchema.catch(defaultModLoader),
-  javaVersion: javaVersionSchema.catch(defaultJavaVersion),
-  // Store recovery must not follow the form's Minecraft default.
-  modMinecraftVersion: z.string().catch('1.21.8'),
-  loaderVersion: z.string().optional().catch(undefined),
-  mods: z.array(modEntrySchema).catch([]),
-  modpack: modpackSchema,
+  // Apply selection to server.properties only when its engine starts.
+  selectedWorld: z.string().min(1).catch(defaultLevelName),
+  worlds: z
+    .record(z.string(), worldSettingsSchema.catch({ engine: null }))
+    .catch({}),
 })
 
 export type StoreConfig = z.infer<typeof storeConfigSchema>
+
+export const worldSettings = (
+  store: StoreConfig | null,
+  world: string,
+): WorldSettings | null =>
+  store && Object.hasOwn(store.worlds, world)
+    ? (store.worlds[world] ?? null)
+    : null
 
 export const storeJson = FileHelper.json(
   { base: sdk.volumes.main, subpath: 'start9/store.json' },

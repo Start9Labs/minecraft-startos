@@ -1,10 +1,14 @@
 import { constants } from 'node:fs'
 import type { Stats } from 'node:fs'
-import { access, readFile, readdir, stat } from 'node:fs/promises'
+import { access, lstat, readFile, readdir, stat } from 'node:fs/promises'
+import type { T } from '@start9labs/start-sdk'
 import { parse as parseNbt, simplify } from 'prismarine-nbt'
+import { type StoreConfig, storeJson } from './fileModels/store.json'
 import { sdk } from './sdk'
 
 const levelDatFilename = 'level.dat'
+export const setWorldEngineId = 'set-world-engine'
+export const worldEngineTaskKey = `${sdk.manifest.id}:${setWorldEngineId}`
 const gameModes = {
   0: 'Survival',
   1: 'Creative',
@@ -131,7 +135,8 @@ const readWorldMetadata = async (worldName: string): Promise<WorldMetadata> => {
       hardcore: hardcoreFromSettings ?? asBooleanFlag(data.hardcore),
       cheatsEnabled: asBooleanFlag(data.allowCommands),
       lastPlayedAt: asDateFromEpochMillis(data.LastPlayed),
-      minecraftVersion: versionObject ? asString(versionObject.Name) : null,
+      minecraftVersion:
+        asString(versionObject?.name) ?? asString(versionObject?.Name),
       metadataError: null,
     }
   } catch (error) {
@@ -163,19 +168,25 @@ const readWorldMetadata = async (worldName: string): Promise<WorldMetadata> => {
   }
 }
 
-const isWorldDirectory = async (directoryName: string): Promise<boolean> => {
-  const levelDatPath = getLevelDatPath(directoryName)
-
+const pathExists = async (inspect: Promise<unknown>): Promise<boolean> => {
   try {
-    await access(levelDatPath, constants.F_OK)
+    await inspect
     return true
   } catch (error) {
-    if (isErrnoException(error) && error.code === 'ENOENT') {
-      return false
-    }
-
+    if (isErrnoException(error) && error.code === 'ENOENT') return false
     throw error
   }
+}
+
+export const worldPathTaken = (name: string) =>
+  pathExists(lstat(getWorldPath(name)))
+
+export const worldExists = async (name: string) => {
+  const path = getLevelDatPath(name)
+  return (
+    (await pathExists(access(path, constants.F_OK))) ||
+    (await pathExists(access(`${path}_old`, constants.F_OK)))
+  )
 }
 
 export const listWorldNames = async (): Promise<string[]> => {
@@ -184,7 +195,7 @@ export const listWorldNames = async (): Promise<string[]> => {
 
   const discoveredWorlds = await Promise.all(
     worldCandidates.map(async (entry) =>
-      (await isWorldDirectory(entry.name)) ? entry.name : null,
+      (await worldExists(entry.name)) ? entry.name : null,
     ),
   )
 
@@ -193,43 +204,52 @@ export const listWorldNames = async (): Promise<string[]> => {
     .sort((left, right) => left.localeCompare(right))
 }
 
-export type WorldSummary = {
-  name: string
-  createdAt: Date | null
-  modifiedAt: Date | null
-  gameMode: string | null
-  difficulty: string | null
-  hardcore: boolean | null
-  cheatsEnabled: boolean | null
-  lastPlayedAt: Date | null
-  minecraftVersion: string | null
-  metadataError: string | null
+const knownWorldNames = (
+  saved: string[],
+  store: StoreConfig | null,
+): string[] => {
+  return [...new Set([...saved, ...Object.keys(store?.worlds ?? {})])].sort(
+    (a, b) => a.localeCompare(b),
+  )
 }
 
-export const listWorldSummaries = async (): Promise<WorldSummary[]> => {
-  const worldNames = await listWorldNames()
+export const listKnownWorldNames = async (store: StoreConfig | null) =>
+  knownWorldNames(await listWorldNames(), store)
 
-  const summaries = await Promise.all(
-    worldNames.map(async (worldName) => {
-      const directoryStats = await stat(getWorldPath(worldName))
-      const metadata = await readWorldMetadata(worldName)
+export const toWorldSelectValues = (names: string[]) =>
+  Object.fromEntries(names.map((name) => [name, name]))
 
+export const listWorldSummaries = async (store: StoreConfig | null) => {
+  const saved = await listWorldNames()
+  const generated = new Set(saved)
+  return Promise.all(
+    knownWorldNames(saved, store).map(async (name) => {
+      if (!generated.has(name)) return { name, generated: false as const }
+      const directoryStats = await stat(getWorldPath(name))
       return {
-        name: worldName,
+        name,
+        generated: true as const,
         createdAt: getCreatedAt(directoryStats),
         modifiedAt: Number.isNaN(directoryStats.mtime.getTime())
           ? null
           : directoryStats.mtime,
-        gameMode: metadata.gameMode,
-        difficulty: metadata.difficulty,
-        hardcore: metadata.hardcore,
-        cheatsEnabled: metadata.cheatsEnabled,
-        lastPlayedAt: metadata.lastPlayedAt,
-        minecraftVersion: metadata.minecraftVersion,
-        metadataError: metadata.metadataError,
+        ...(await readWorldMetadata(name)),
       }
     }),
   )
-
-  return summaries.sort((left, right) => left.name.localeCompare(right.name))
 }
+
+/** Selects a world without changing the current boot's properties. */
+export const selectWorldForStart = async (
+  effects: T.Effects,
+  world: string,
+) => {
+  await storeJson.merge(effects, { selectedWorld: world })
+  await sdk.action.clearTask(effects, worldEngineTaskKey)
+}
+
+/** The release that last saved a world, when its level.dat records one. */
+export const worldMinecraftVersion = async (
+  worldName: string,
+): Promise<string | null> =>
+  (await readWorldMetadata(worldName)).minecraftVersion

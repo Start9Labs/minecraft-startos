@@ -3,6 +3,11 @@ set -uo pipefail
 
 grace=${GRACEFUL_STOP_GRACE:-100}
 
+# The installer has applied the pack before invoking SERVER_RUNNER.
+if [[ -n ${START9_PACK_CACHE_KEY:-} ]]; then
+  printf '%s\n' "$START9_PACK_CACHE_KEY" > "$START9_PACK_CACHE_KEY_FILE"
+fi
+
 stop_server() {
   echo "graceful-start: stop requested" >&2
   local deadline=$((SECONDS + grace)) reply

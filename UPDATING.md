@@ -12,8 +12,8 @@ This package wraps `itzg/minecraft-server` (the canonical containerized Minecraf
   curl -fsSL "https://hub.docker.com/v2/repositories/itzg/minecraft-server/tags?page_size=20&ordering=last_updated" \
     | jq -r '.results[] | "\(.name)\t\(.digest)"'
   ```
-- Pinned in `startos/manifest/index.ts` in the `minecraft-server` image's `IMAGE` build argument.
-- **The base tag's Java is also named in code.** `bundledJavaVersion` in `startos/fileModels/store.json.ts` and the `javaVersionSchema` enum in `startos/fileModels/store.json.ts` (with its variant in `startos/actions/setup/modLoader.ts`) name the bundled Java; moving to a tag with a newer Java means adding that version to the enum and pointing `bundledJavaVersion` at it, or the bundled Java is downloaded a second time.
+- Pinned in `startos/manifest/index.ts` in the `minecraft-server` image's `IMAGE` build argument. Check that `assets/start-hosted-modpack.sh` still execs the image's entrypoint and `SERVER_RUNNER` still runs after the modpack installer applies its files.
+- **The base tag's Java is also named in code.** `bundledJavaVersion` and the `javaVersionSchema` enum in `startos/fileModels/store.json.ts` name the bundled Java; moving to a tag with a newer Java means adding that version to the enum and pointing `bundledJavaVersion` at it, or the bundled Java is downloaded a second time. When a Mojang release raises its Java (its version JSON's `javaVersion.majorVersion`), add the new floor to `javaFloors` in `startos/minecraftVersions.ts`, which picks every modded world's Java.
 
 **Mojang Minecraft release** — the Minecraft server release the image starts.
 
@@ -23,7 +23,7 @@ This package wraps `itzg/minecraft-server` (the canonical containerized Minecraf
   curl -fsSL https://launchermeta.mojang.com/mc/game/version_manifest_v2.json \
     | jq -r '.latest'
   ```
-- Pinned in `startos/fileModels/store.json.ts` as the `vanillaVersion` constant, which `main` passes as `VERSION` when the mod loader is vanilla (e.g. `export const vanillaVersion = '26.2'`). The Mod Loader form's default Minecraft version for NeoForge and Fabric is the separate `moddedDefaultVersion` constant beside it: move it to the new release only once both loaders have a stable build for it (<https://meta.fabricmc.net/v2/versions/game>, <https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge> — a `-beta` suffix is not stable), and otherwise leave it on the newest release they both support. When it moves, refresh the loader build placeholders in `startos/actions/setup/modLoader.ts` and check that its Modrinth example still has a release for both loaders. A modded server's version is the user's, set by the **Mod Loader** action and stored as `modMinecraftVersion`.
+- Pinned in `startos/fileModels/store.json.ts` as the `vanillaVersion` constant, which `main` passes as `VERSION` when the mod loader is vanilla (e.g. `export const vanillaVersion = '26.2'`). The engine form's default Minecraft version for NeoForge and Fabric is the separate `moddedDefaultVersion` constant beside it: move it to the new release only once both loaders have a stable build for it (<https://meta.fabricmc.net/v2/versions/game>, <https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge> — a `-beta` suffix is not stable), and otherwise leave it on the newest release they both support. When it moves, refresh the loader build placeholders in `startos/actions/engineForm.ts` and check that its Modrinth example still has a release for both loaders. A modded world's version is the user's, stored in its engine.
 
 **`itzg/rcon`** — the RCON Web Admin sidecar base image.
 

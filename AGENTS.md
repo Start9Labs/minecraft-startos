@@ -34,6 +34,7 @@ verified, tried, and decided belongs in the commit message and the PR body.
 
 ## This repo
 
+- **Apply world selection to `server.properties` from `main`, never an action.** Keep compatibility rules in `startos/engines.ts`.
 - **Keep `RCON_PASSWORD` in the server's env.** Without it a modded server can't be stopped over RCON, so the JVM is killed without saving.
 - **Check the upstream `SERVER_RUNNER` hook when bumping the image.** It must exec the configured runner after setup on every supported loader path.
 - **Keep `SKIP_SERVER_PROPERTIES`.** The package owns `server.properties`; the image would otherwise regenerate it from env and overwrite every managed setting.

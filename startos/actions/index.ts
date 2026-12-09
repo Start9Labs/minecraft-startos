@@ -9,6 +9,7 @@ import { createWorld } from './worlds/createWorld'
 import { deleteWorld } from './worlds/deleteWorld'
 import { listWorlds } from './worlds/listWorlds'
 import { selectWorld } from './worlds/selectWorld'
+import { setWorldEngine } from './worlds/setWorldEngine'
 
 export const actions = sdk.Actions.of()
   .addAction(configureServer)
@@ -16,6 +17,7 @@ export const actions = sdk.Actions.of()
   .addAction(listWorlds)
   .addAction(createWorld)
   .addAction(selectWorld)
+  .addAction(setWorldEngine)
   .addAction(deleteWorld)
   .addAction(setWebAdminPassword)
   .addAction(getServerInfo)
