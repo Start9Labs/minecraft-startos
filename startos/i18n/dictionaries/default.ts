@@ -275,7 +275,7 @@ const dict = {
   '${initial} to ${maximum}': 518,
   'From the saved Mod Loader settings.': 541,
 
-  // logMonitor.ts, main.ts (startup progress, Log Health)
+  // startupProgress.ts (startup progress)
   'Preparing server files': 519,
   'Installing NeoForge ${build}': 520,
   'Installing Fabric Loader ${build}': 521,
@@ -288,16 +288,6 @@ const dict = {
   'Loading world "${name}"': 528,
   'Preparing spawn area (${percent}%)': 529,
   'Started in ${seconds}s, waiting for RCON': 530,
-  'The server stopped while starting: ${line}': 531,
-  'Log Health': 532,
-  'No problems in the logs': 533,
-  'No problems in the logs (${count} warnings in the last 15 minutes)': 534,
-  'Minecraft server problem': 535,
-  'The server crashed: ${line}': 536,
-  'The server ran out of memory. Choose a larger memory profile in Configure Server. ${line}': 537,
-  'Disk or world save error: ${line}': 538,
-  'The server fell behind ${count} times in 5 minutes. Give it more memory or lower the view distance. ${line}': 539,
-  '${count} errors in the last 15 minutes. Latest: ${line}': 540,
 } as const
 
 /**

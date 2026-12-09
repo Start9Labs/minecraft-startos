@@ -33,8 +33,6 @@ To check which Minecraft and loader builds your players need, look at the **Mine
 
 While the server is starting, the same check shows how far it has got, such as `Loading 37 mods` or `Preparing spawn area (51%)`.
 
-The **Log Health** check watches the server's output for crashes, running out of memory, disk or save errors, repeated errors, and lag ("Can't keep up!"). Red or yellow means look at the service logs; the message quotes the line that triggered it. Crashes, memory and disk problems also send a StartOS notification.
-
 ### RCON Web Admin interface
 
 The **Web Admin** interface is the RCON-backed server console. Once logged in, you can issue any Minecraft server command (`op <player>`, `say`, `weather`, `gamerule`, etc.) and tail the live log. RCON traffic stays inside the package — only the proxied web UI is exposed.

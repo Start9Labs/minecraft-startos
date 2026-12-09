@@ -7,9 +7,9 @@ import {
   vanillaVersion,
 } from './fileModels/store.json'
 import { i18n } from './i18n'
-import { ServerLogMonitor } from './logMonitor'
 import { removeTrackedMods } from './modpacks'
 import { sdk } from './sdk'
+import { StartupProgress } from './startupProgress'
 import {
   checkServerReady,
   describeServer,
@@ -207,13 +207,21 @@ export const main = sdk.setupMain(async ({ effects }) => {
     await rm(sdk.volumes.main.subpath('modpack.mrpack'), { force: true })
   }
 
-  const logs = new ServerLogMonitor(
+  const startup = new StartupProgress(
     isModpack
       ? modpackHealthGracePeriod
       : isModded
         ? moddedHealthGracePeriod
         : minecraftHealthGracePeriod,
   )
+  const minecraftDaemon = sdk.Daemon.of(effects, minecraftSub, {
+    command: sdk.useEntrypoint(),
+    env: minecraftEnv,
+    onStdout: startup.onStdout,
+    onStderr: startup.onStderr,
+    sigtermTimeout: minecraftSigtermTimeout,
+  })
+  minecraftDaemon.onExit(() => startup.clearBoot())
 
   return sdk.Daemons.of(effects)
     .addOneshot('ensure-jre', () =>
@@ -233,30 +241,24 @@ export const main = sdk.setupMain(async ({ effects }) => {
         : null,
     )
     .addDaemon(minecraftDaemonId, {
-      subcontainer: minecraftSub,
-      exec: {
-        command: sdk.useEntrypoint(),
-        env: minecraftEnv,
-        onStdout: logs.onStdout,
-        onStderr: logs.onStderr,
-        sigtermTimeout: minecraftSigtermTimeout,
-      },
+      daemon: minecraftDaemon,
       ready: {
         display: i18n('Minecraft Server'),
-        // SDK grace masks explicit startup failures.
+        // The SDK's grace period blanks the startup progress message.
         gracePeriod: 0,
         fn: async () => {
-          const attempt = logs.boot
+          const attempt = startup.boot
           const ready = await checkServerReady(effects)
+          if (attempt !== startup.boot) return startup.unavailable()
           if (ready.result !== 'success') {
-            return logs.boot.unavailable(ready.message)
+            return startup.unavailable(ready.message)
           }
 
-          attempt.markReady()
+          attempt?.markReady()
           const status = await readServerStatus(store)
-          return attempt === logs.boot
+          return attempt === startup.boot
             ? { ...ready, message: describeServer(status) }
-            : logs.boot.unavailable()
+            : startup.unavailable()
         },
       },
       requires: jre ? ['ensure-jre'] : [],
@@ -308,26 +310,5 @@ export const main = sdk.setupMain(async ({ effects }) => {
           }),
       },
       requires: ['rcon-admin'],
-    })
-    .addHealthCheck('log-health', {
-      ready: {
-        display: i18n('Log Health'),
-        trigger: sdk.trigger.statusTrigger(30_000, {
-          failure: 15_000,
-          loading: 15_000,
-        }),
-        fn: async () => {
-          await logs.deliverNotices((message, data) =>
-            sdk.notification.create(effects, {
-              level: 'error',
-              title: i18n('Minecraft server problem'),
-              message,
-              data,
-            }),
-          )
-          return logs.health()
-        },
-      },
-      requires: [],
     })
 })
