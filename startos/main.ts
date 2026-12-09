@@ -7,6 +7,7 @@ import {
   vanillaVersion,
 } from './fileModels/store.json'
 import { i18n } from './i18n'
+import { javaVersionForLaunch } from './minecraftVersions'
 import { removeTrackedMods } from './modpacks'
 import { sdk } from './sdk'
 import { StartupProgress } from './startupProgress'
@@ -115,6 +116,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
 
   const isModpack = store.modLoader === 'modpack'
   const isModded = store.modLoader !== 'vanilla'
+  const javaVersion = javaVersionForLaunch(store)
 
   const minecraftSub = sdk.SubContainer.of(
     effects,
@@ -131,8 +133,8 @@ export const main = sdk.setupMain(async ({ effects }) => {
   )
 
   const jre =
-    isModded && store.javaVersion !== bundledJavaVersion
-      ? `/data/start9/jre/${store.javaVersion}`
+    javaVersion !== bundledJavaVersion
+      ? `/data/start9/jre/${javaVersion}`
       : undefined
 
   if (isModpack) {
@@ -232,7 +234,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
               command: [
                 'bash',
                 '/start9/ensure-jre.sh',
-                store.javaVersion.slice(4),
+                javaVersion.slice(4),
                 jre,
               ],
             },
@@ -255,7 +257,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
           }
 
           attempt?.markReady()
-          const status = await readServerStatus(store)
+          const status = await readServerStatus({ ...store, javaVersion })
           return attempt === startup.boot
             ? { ...ready, message: describeServer(status) }
             : startup.unavailable()

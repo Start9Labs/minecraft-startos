@@ -49,7 +49,7 @@ Three images, and **the Java the server runs on is decided at start**.
 | `rcon-sub`             | The web admin console, speaking RCON to the server |
 | `rcon-proxy-sub`       | nginx, unifying the console's two ports into one   |
 
-**The server image bundles one Java — the one vanilla needs — and every other Java is downloaded on demand.** Vanilla always runs on the bundled Java 25. A modded server or modpack runs on the Java chosen in the Mod Loader action (Java 25, 21, 17, or 8); any choice other than the bundled one is fetched from Adoptium by the `ensure-jre` oneshot into `start9/jre/<version>/` on the volume the first time it is needed, then put ahead of the image's own Java on the server process's `PATH`. `JAVA_HOME` is left pointing at the image's Java, which is what the image's own tooling (`mc-image-helper`) runs on; only the server, and the loader installers it spawns, see the chosen one. A selected loader, version, and modpack must support the chosen Java. Switching the Java restarts the server onto it.
+**The server image bundles one Java — the one vanilla needs — and every other Java is downloaded on demand.** Vanilla always runs on the bundled Java 25. NeoForge and Fabric run on the Java their Minecraft version needs, which `javaForMinecraft` in `startos/minecraftVersions.ts` derives from Mojang's per-release `javaVersion` (Java 25, 21, 17, or 8); a modpack runs on the Java chosen in the Mod Loader action. Any Java other than the bundled one is fetched from Adoptium by the `ensure-jre` oneshot into `start9/jre/<version>/` on the volume the first time it is needed, then put ahead of the image's own Java on the server process's `PATH`. `JAVA_HOME` is left pointing at the image's Java, which is what the image's own tooling (`mc-image-helper`) runs on; only the server, and the loader installers it spawns, see the chosen one. A modpack must support the Java chosen for it. Changing the Java restarts the server onto it.
 
 **JVM security default:** the common server environment sets `JAVA_TOOL_OPTIONS=-XX:Flags=/start9/java-security.flags`. Its single line, `-UseBASE64Intrinsics`, disables the intrinsic in bundled Java/helper processes and PATH-selected Java 17/21/25, including cached JREs. This mitigates CVE-2026-114938 (Java4Shell) on affected AVX-512 VBMI x86 processors; ARM is unaffected. Java 8 skips flags files named in `JAVA_TOOL_OPTIONS`; putting the unsupported intrinsic flag directly in that variable breaks Java 8 startup.
 
@@ -152,12 +152,13 @@ The gameplay settings and the memory allocation.
 
 #### Mod Loader
 
-Vanilla, NeoForge, or Fabric with the Minecraft version, an optional loader build, the Java, and the mod list for the modded options — or a Modrinth modpack, which brings its own Minecraft version, loader build, mods, configs and overrides, and takes the Java it should run on.
+Vanilla, NeoForge, or Fabric with the Minecraft version, an optional loader build, and the mod list for the modded options — or a Modrinth modpack, which brings its own Minecraft version, loader build, mods, configs and overrides, and takes the Java it should run on.
 
-- **What it changes:** the loader, the version, the loader build, the Java, and the mods in the store — and through them the Java the server runs on. For a modpack: the pack's source (a slug, a project or version URL, a direct `.mrpack` URL, or an uploaded file), the Java, whether to force a re-sync, and files to exclude.
-- **Minecraft Version suggests stable releases.** The form reads Fabric's stable entries from `meta.fabricmc.net/v2/versions/game` and maps NeoForge release builds from `maven.neoforged.net` to Minecraft versions. The NeoForge list also includes the pinned image's legacy release from `net.neoforged:forge`. The form prefills saved versions in **Enter a version** independently of the catalog. An unconfigured loader also starts in manual mode if its default is absent or the lookup fails or times out after 5 s. The image validates manually entered versions at startup; the list does not guarantee compatible mods or Java.
-- **Java Version is offered for every modded option, never for vanilla.** NeoForge and Fabric default to the newest Minecraft release both loaders have a stable build for, on the bundled Java 25, which Minecraft 26.x and its loaders need; a modpack defaults to Java 21, which runs 1.20.5–1.21.x packs. Java 17 covers the 1.17–1.20.4 loaders; Java 8 covers packs built for it, such as Forge 1.12.2. Both defaults are form defaults only: an existing server keeps its stored version and Java. The first start on a Java other than the bundled one downloads it.
-- **The loader build floats unless pinned to an exact build.** With either loader's version empty or `latest`, the image resolves the newest release on each start. NeoForge's `beta` selector floats on the beta channel. The package passes the value as `NEOFORGE_VERSION` or `FABRIC_LOADER_VERSION`. Check the installed Minecraft version and build after pinning: NeoForge may resolve the Minecraft version from the build rather than from the requested Minecraft version. NeoForge refuses clients on a different build; Fabric does not check.
+- **What it changes:** the loader, the version, the loader build, and the mods in the store. For a modpack: the pack's source (a slug, a project or version URL, a direct `.mrpack` URL, or an uploaded file), the Java, whether to force a re-sync, and files to exclude.
+- **Minecraft Version suggests stable releases.** The form reads Fabric's stable entries from `meta.fabricmc.net/v2/versions/game` and maps NeoForge release builds from `maven.neoforged.net` to Minecraft versions. The NeoForge list also includes the pinned image's legacy release from `net.neoforged:forge`. The form prefills saved versions in **Enter a version** independently of the catalog. An unconfigured loader also starts in manual mode if its default is absent or the lookup fails or times out after 5 s. A manually entered version must be a release number; the image checks that it exists at startup, and the list does not guarantee compatible mods.
+- **Java Version is offered for modpacks only.** NeoForge and Fabric default to the newest Minecraft release both loaders have a stable build for, and `main` runs them on the Java that version needs, whatever `javaVersion` the store holds. A modpack defaults to Java 21, which runs 1.20.5–1.21.x packs; Java 17 covers 1.17–1.20.4 and Java 8 packs built for it, such as Forge 1.12.2. The first start on a Java other than the bundled one downloads it.
+- **Mod Loader refuses any Minecraft version, Vanilla's included, older than the one that last saved the configured world.** The comparison reads `Data.Version.Name` from the world's `level.dat`; a world without one, or a version name that is not a release number, is not checked. A modpack's version is not checked, because the image resolves it only at install.
+- **The loader build floats unless pinned to an exact build.** With either loader's version empty or `latest`, the image resolves the newest release on each start. NeoForge's `beta` selector floats on the beta channel. The package passes the value as `NEOFORGE_VERSION` or `FABRIC_LOADER_VERSION`. Mod Loader refuses a NeoForge pin that would target a different Minecraft release. If an older configuration already has such a pin, Java selection follows the pin, as the image does. NeoForge refuses clients on a different build; Fabric does not check.
 - **Cost:** the service restarts, downloading a Java it has not used before, and, for a modded start, re-downloads mods; a modpack start installs the pack.
 - **Repeat safety:** idempotent, pre-filled. Mods are Modrinth project slugs, each optionally pinned to a version or a release channel; required dependencies are pulled automatically. An uploaded pack re-opens on the upload variant with the file empty, meaning "keep it", so the options can be changed without uploading again.
 - **An uploaded pack is stored on the volume** at `start9/modpack.mrpack`. The form prepares a distinct volume-relative upload with the existing 512 MiB limit; the action validates the root `modrinth.index.json` before replacing the active pack. A validation or staging failure preserves the previous upload, and a SHA-256 identity in `store.json` restarts the service only when the uploaded bytes change. The accepted pack retains private permissions and takes the volume owner's UID/GID, keeping it readable when the image skips its already-owned-volume chown. The handler removes its received staging file after processing. Completed uploads whose action never runs can remain as `.modpack-upload-*.mrpack` files on the volume.
@@ -196,6 +197,8 @@ Sets the active world name and an optional seed, then restarts. **The world itse
 #### Select World
 
 Switches the active world to another directory on the volume and restarts. Nothing is deleted or moved.
+
+- **Refuses a world last saved by a newer Minecraft** than the server targets. The check uses the packaged Vanilla release or the target release for Fabric or NeoForge, including NeoForge pins that override the configured version. Under a modpack the world is not checked.
 
 #### Delete World
 
@@ -263,7 +266,7 @@ A restored instance comes back with the same worlds, console and RCON passwords,
 
 1. **Java Edition only.** Bedrock clients cannot connect.
 2. **The vanilla version is the package's**, not the user's — only the modded loaders take a version.
-3. **Changing loader, version, loader build, or Java can strand a world.** Clients need the matching loader and Minecraft version plus the client-required mods or client pack; a NeoForge client also needs the server's NeoForge build.
+3. **Changing loader, version, or loader build can strand a world.** Moving to an older Minecraft is refused, but a world generated under one loader may still fail to load under another. Clients need the matching loader and Minecraft version plus the client-required mods or client pack; a NeoForge client also needs the server's NeoForge build.
 4. **Installing accepts the Mojang EULA** on your behalf.
 5. **The console has one account.** There is no per-user access to the admin interface, and it holds full RCON control.
 6. **Deleting a world requires stopping the service**, and cannot target the active world.
@@ -283,7 +286,7 @@ architectures:
   - x86_64
   - aarch64
 oneshots:
-  - ensure-jre # modded only, when store.javaVersion is not the bundled one; downloads it to start9/jre/<version>/
+  - ensure-jre # modded only, when the launch Java is not the bundled one; downloads it to start9/jre/<version>/
 subcontainers:
   - minecraft-server-sub # PATH leads with the downloaded Java when one is chosen
   - rcon-sub # rcon-web-admin from a digest-pinned itzg/rcon, on Node.js, plus two frontend patches

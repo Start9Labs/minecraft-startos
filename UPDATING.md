@@ -13,7 +13,7 @@ This package wraps `itzg/minecraft-server` (the canonical containerized Minecraf
     | jq -r '.results[] | "\(.name)\t\(.digest)"'
   ```
 - Pinned in `startos/manifest/index.ts` in the `minecraft-server` image's `IMAGE` build argument.
-- **The base tag's Java is also named in code.** `bundledJavaVersion` in `startos/fileModels/store.json.ts` and the `javaVersionSchema` enum in `startos/fileModels/store.json.ts` (with its variant in `startos/actions/setup/modLoader.ts`) name the bundled Java; moving to a tag with a newer Java means adding that version to the enum and pointing `bundledJavaVersion` at it, or the bundled Java is downloaded a second time.
+- **The base tag's Java is also named in code.** `bundledJavaVersion` in `startos/fileModels/store.json.ts` and the `javaVersionSchema` enum in `startos/fileModels/store.json.ts` (with its variant in `startos/actions/setup/modLoader.ts`) name the bundled Java; moving to a tag with a newer Java means adding that version to the enum and pointing `bundledJavaVersion` at it, or the bundled Java is downloaded a second time. When a Mojang release raises its Java (its version JSON's `javaVersion.majorVersion`), add the new floor to `javaForMinecraft` in `startos/minecraftVersions.ts`, which picks NeoForge and Fabric's Java.
 
 **Mojang Minecraft release** — the Minecraft server release the image starts.
 

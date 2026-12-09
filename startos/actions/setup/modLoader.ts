@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { type T } from '@start9labs/start-sdk'
+import { serverProperties } from '../../fileModels/server.properties'
 import {
-  bundledJavaVersion,
   defaultJavaVersion,
   defaultModLoader,
   moddedDefaultVersion,
@@ -10,11 +10,18 @@ import {
   storeJson,
   type StoreConfig,
   uploadedModpackPath,
+  vanillaVersion,
 } from '../../fileModels/store.json'
 import { i18n } from '../../i18n'
-import { supportedMinecraftVersions } from '../../minecraftVersions'
+import {
+  compareMinecraftVersions,
+  isMinecraftRelease,
+  minecraftVersionForLaunch,
+  supportedMinecraftVersions,
+} from '../../minecraftVersions'
 import { maximumUploadBytes, replaceUploadedModpack } from '../../modpacks'
 import { sdk } from '../../sdk'
+import { worldDowngrade } from '../../worlds'
 
 const { InputSpec, Value, Variants, List } = sdk
 
@@ -52,20 +59,19 @@ type VersionValue =
   | { selection: 'alpha'; value: {} }
   | { selection: 'pinned'; value: { version: string } }
 
-const javaVersionField = (defaultJava: StoreConfig['javaVersion']) =>
-  Value.union({
-    name: i18n('Java Version'),
-    description: i18n(
-      'The Java the server runs on. Pick the one the loader or pack was built for; any but Java 25 downloads on first start.\n- Java 25: built into the server; Minecraft 26.x and its loaders\n- Java 21: loaders for Minecraft 1.20.5 to 1.21.x\n- Java 17: loaders for Minecraft 1.17 to 1.20.4\n- Java 8: older packs, such as Forge 1.12.2',
-    ),
-    default: defaultJava,
-    variants: Variants.of({
-      java25: { name: i18n('Java 25'), spec: InputSpec.of({}) },
-      java21: { name: i18n('Java 21'), spec: InputSpec.of({}) },
-      java17: { name: i18n('Java 17'), spec: InputSpec.of({}) },
-      java8: { name: i18n('Java 8'), spec: InputSpec.of({}) },
-    }),
-  })
+const javaVersionField = Value.union({
+  name: i18n('Java Version'),
+  description: i18n(
+    'The Java the pack runs on. Pick the one its Minecraft version needs; any but Java 25 downloads on first start.\n- Java 25: built into the server; Minecraft 26.x\n- Java 21: Minecraft 1.20.5 to 1.21.x\n- Java 17: Minecraft 1.17 to 1.20.4\n- Java 8: older packs, such as Forge 1.12.2',
+  ),
+  default: defaultJavaVersion,
+  variants: Variants.of({
+    java25: { name: i18n('Java 25'), spec: InputSpec.of({}) },
+    java21: { name: i18n('Java 21'), spec: InputSpec.of({}) },
+    java17: { name: i18n('Java 17'), spec: InputSpec.of({}) },
+    java8: { name: i18n('Java 8'), spec: InputSpec.of({}) },
+  }),
+})
 
 const maximumExclusionsBytes = 64 * 1024
 const maximumExclusionsCharacters = 64 * 1024
@@ -139,7 +145,7 @@ const minecraftVersionField = (versions: string[] | null) => {
   return Value.union({
     name: i18n('Minecraft Version'),
     description: i18n(
-      'Minecraft version for the modded server. It must be supported by the loader, the mods, and the chosen Java. Every client must run this version.',
+      'Minecraft version for the modded server. It must be supported by the loader and the mods. The server runs on the Java this version needs. Every client must run this version.',
     ),
     default: hasDefaultRelease ? 'listed' : 'manual',
     variants: Variants.of(variants),
@@ -167,7 +173,6 @@ const moddedSpec = (loader: StandaloneModLoader, versions: string[] | null) =>
       placeholder: loader === 'neoforge' ? '26.3.0.119' : '0.20.1',
       masked: false,
     }),
-    javaVersion: javaVersionField(bundledJavaVersion),
     mods: Value.list(
       List.obj(
         {
@@ -197,6 +202,19 @@ const moddedSpec = (loader: StandaloneModLoader, versions: string[] | null) =>
       ),
     ),
   })
+
+const refuseWorldDowngrade = async (target: string) => {
+  const world = (await serverProperties.read().once())?.['level-name']
+  const downgrade = world && (await worldDowngrade(world, target))
+  if (downgrade) {
+    throw new Error(
+      i18n(
+        'The world "${world}" was last saved by Minecraft ${saved}, and Minecraft ${target} cannot safely open it. To run ${target}, stop the server, create a new world with Create World, then save Mod Loader again.',
+        downgrade,
+      ),
+    )
+  }
+}
 
 const inputSpec = async ({ effects }: { effects: T.Effects }) => {
   const [neoforgeVersions, fabricVersions] = await Promise.all([
@@ -248,7 +266,7 @@ const inputSpec = async ({ effects }: { effects: T.Effects }) => {
         },
       }),
     }),
-    javaVersion: javaVersionField(defaultJavaVersion),
+    javaVersion: javaVersionField,
     forceResync: Value.toggle({
       name: i18n('Force Re-sync'),
       description: i18n(
@@ -310,7 +328,7 @@ export const modLoader = sdk.Action.withInput(
       'Choose vanilla, NeoForge, Fabric, or a Modrinth modpack, and install mods',
     ),
     warning: i18n(
-      'Changing the loader, Minecraft version, or Java swaps the server engine. Existing worlds may not load — create a new world after switching. For hand-picked mods, every player needs the same loader and Minecraft version plus the client-required mods at matching versions. For a modpack, every player needs the matching client pack. Modded servers also need more memory — set Standard or High under Configure Server.',
+      'Changing the loader or Minecraft version swaps the server engine. A Minecraft version older than the one that last saved the selected world is refused. For hand-picked mods, every player needs the same loader and Minecraft version plus the client-required mods at matching versions. For a modpack, every player needs the matching client pack. Modded servers also need more memory — set Standard or High under Configure Server.',
     ),
     allowedStatuses: 'any',
     group: i18n('Setup'),
@@ -352,7 +370,6 @@ export const modLoader = sdk.Action.withInput(
             value: { version: store.modMinecraftVersion },
           },
           loaderVersion: store.loaderVersion ?? null,
-          javaVersion: { selection: store.javaVersion, value: {} },
           mods: store.mods.map((mod) => ({
             slug: mod.slug,
             version: toVersionValue(mod.version),
@@ -363,6 +380,7 @@ export const modLoader = sdk.Action.withInput(
   },
   async ({ effects, input }) => {
     if (input.loader.selection === 'vanilla') {
+      await refuseWorldDowngrade(vanillaVersion)
       await storeJson.merge(effects, { modLoader: 'vanilla' })
       return
     }
@@ -447,12 +465,32 @@ export const modLoader = sdk.Action.withInput(
     if (!minecraftVersion) {
       throw new Error(i18n('Minecraft Version is required.'))
     }
-
-    await storeJson.merge(effects, {
+    if (!isMinecraftRelease(minecraftVersion)) {
+      throw new Error(
+        i18n('Enter a Minecraft release number, such as ${example}.', {
+          example: moddedDefaultVersion,
+        }),
+      )
+    }
+    const versionSelection = {
       modLoader: input.loader.selection,
       modMinecraftVersion: minecraftVersion,
       loaderVersion: input.loader.value.loaderVersion?.trim() || undefined,
-      javaVersion: input.loader.value.javaVersion.selection,
+    }
+    const target =
+      minecraftVersionForLaunch(versionSelection) ?? minecraftVersion
+    if (compareMinecraftVersions(target, minecraftVersion) !== 0) {
+      throw new Error(
+        i18n(
+          'This NeoForge build is for Minecraft ${target}. Choose that Minecraft version or a different NeoForge build.',
+          { target },
+        ),
+      )
+    }
+    await refuseWorldDowngrade(target)
+
+    await storeJson.merge(effects, {
+      ...versionSelection,
       mods: input.loader.value.mods.map((mod) => {
         const version = mod.version
         if (version.selection === 'pinned') {

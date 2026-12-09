@@ -78,11 +78,11 @@ const dict = {
   // actions/setup/modLoader.ts
   'Mod Loader': 150,
   'Choose vanilla, NeoForge, Fabric, or a Modrinth modpack, and install mods': 151,
-  'Changing the loader, Minecraft version, or Java swaps the server engine. Existing worlds may not load — create a new world after switching. For hand-picked mods, every player needs the same loader and Minecraft version plus the client-required mods at matching versions. For a modpack, every player needs the matching client pack. Modded servers also need more memory — set Standard or High under Configure Server.': 152,
+  'Changing the loader or Minecraft version swaps the server engine. A Minecraft version older than the one that last saved the selected world is refused. For hand-picked mods, every player needs the same loader and Minecraft version plus the client-required mods at matching versions. For a modpack, every player needs the matching client pack. Modded servers also need more memory — set Standard or High under Configure Server.': 152,
   'Vanilla (no mods) — default': 154,
   'NeoForge (recommended for mods)': 155,
   Fabric: 156,
-  'Minecraft version for the modded server. It must be supported by the loader, the mods, and the chosen Java. Every client must run this version.': 157,
+  'Minecraft version for the modded server. It must be supported by the loader and the mods. The server runs on the Java this version needs. Every client must run this version.': 157,
   Mods: 158,
   'Mods to install from Modrinth. Dependencies download automatically. Every client must install the client-required mods at matching versions.': 159,
   'Modrinth Project Slug': 160,
@@ -245,7 +245,7 @@ const dict = {
 
   // actions/setup/modLoader.ts — Java runtime selection
   'Java Version': 488,
-  'The Java the server runs on. Pick the one the loader or pack was built for; any but Java 25 downloads on first start.\n- Java 25: built into the server; Minecraft 26.x and its loaders\n- Java 21: loaders for Minecraft 1.20.5 to 1.21.x\n- Java 17: loaders for Minecraft 1.17 to 1.20.4\n- Java 8: older packs, such as Forge 1.12.2': 489,
+  'The Java the pack runs on. Pick the one its Minecraft version needs; any but Java 25 downloads on first start.\n- Java 25: built into the server; Minecraft 26.x\n- Java 21: Minecraft 1.20.5 to 1.21.x\n- Java 17: Minecraft 1.17 to 1.20.4\n- Java 8: older packs, such as Forge 1.12.2': 489,
   'Java 25': 490,
   'Java 21': 491,
   'Java 17': 492,
@@ -274,6 +274,11 @@ const dict = {
   'Minecraft ${version}': 517,
   '${initial} to ${maximum}': 518,
   'From the saved Mod Loader settings.': 541,
+  'Enter a Minecraft release number, such as ${example}.': 542,
+  'The world "${world}" was last saved by Minecraft ${saved}, and Minecraft ${target} cannot safely open it. To run ${target}, stop the server, create a new world with Create World, then save Mod Loader again.': 543,
+  'The world "${world}" was last saved by Minecraft ${saved}, newer than the Minecraft ${target} this server runs. Choose a world saved by Minecraft ${target} or older, or change the version in Mod Loader first.': 544,
+  'World Saved by a Newer Minecraft': 545,
+  'This NeoForge build is for Minecraft ${target}. Choose that Minecraft version or a different NeoForge build.': 546,
 
   // startupProgress.ts (startup progress)
   'Preparing server files': 519,

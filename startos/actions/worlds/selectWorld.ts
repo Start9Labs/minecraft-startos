@@ -1,7 +1,9 @@
 import { serverProperties } from '../../fileModels/server.properties'
+import { storeJson } from '../../fileModels/store.json'
 import { i18n } from '../../i18n'
+import { minecraftVersionForLaunch } from '../../minecraftVersions'
 import { sdk } from '../../sdk'
-import { listWorldNames } from '../../worlds'
+import { listWorldNames, worldDowngrade } from '../../worlds'
 
 const { InputSpec, Value } = sdk
 
@@ -94,6 +96,23 @@ export const selectWorld = sdk.Action.withInput(
         version: '1',
         title: i18n('World Not Found'),
         message: `World save "${input.worldName}" was not found.`,
+        result: null,
+      }
+    }
+
+    const store = await storeJson.read().once()
+    const downgrade = await worldDowngrade(
+      input.worldName,
+      store ? minecraftVersionForLaunch(store) : null,
+    )
+    if (downgrade) {
+      return {
+        version: '1',
+        title: i18n('World Saved by a Newer Minecraft'),
+        message: i18n(
+          'The world "${world}" was last saved by Minecraft ${saved}, newer than the Minecraft ${target} this server runs. Choose a world saved by Minecraft ${target} or older, or change the version in Mod Loader first.',
+          downgrade,
+        ),
         result: null,
       }
     }

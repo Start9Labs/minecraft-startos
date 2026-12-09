@@ -2,6 +2,7 @@ import { constants } from 'node:fs'
 import type { Stats } from 'node:fs'
 import { access, readFile, readdir, stat } from 'node:fs/promises'
 import { parse as parseNbt, simplify } from 'prismarine-nbt'
+import { compareMinecraftVersions } from './minecraftVersions'
 import { sdk } from './sdk'
 
 const levelDatFilename = 'level.dat'
@@ -232,4 +233,13 @@ export const listWorldSummaries = async (): Promise<WorldSummary[]> => {
   )
 
   return summaries.sort((left, right) => left.name.localeCompare(right.name))
+}
+
+/** A downgrade between known releases, if one would occur. */
+export const worldDowngrade = async (world: string, target: string | null) => {
+  if (!target) return null
+  const saved = (await readWorldMetadata(world)).minecraftVersion
+  return saved && (compareMinecraftVersions(saved, target) ?? 0) > 0
+    ? { world, saved, target }
+    : null
 }
