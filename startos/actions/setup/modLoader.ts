@@ -1,7 +1,6 @@
 import { storeJson, worldSettings } from '../../fileModels/store.json'
 import { i18n } from '../../i18n'
 import { sdk } from '../../sdk'
-import { worldExists } from '../../worlds'
 import { engineInputSpec, engineToInput, saveWorldEngine } from '../engineForm'
 
 export const modLoader = sdk.Action.withInput(
@@ -12,7 +11,7 @@ export const modLoader = sdk.Action.withInput(
       "Change the configured world's loader, Minecraft version, or mods",
     ),
     warning: i18n(
-      'A world can move to a newer Minecraft version or loader build, change its mods, or go from Vanilla to a mod loader or modpack. Anything else needs a new world from Create World. For hand-picked mods, every player needs the same loader and Minecraft version plus the client-required mods at matching versions. For a modpack, every player needs the matching client pack. Modded servers also need more memory — set Standard or High under Configure Server.',
+      'A saved world can move to a newer Minecraft version or loader build, change its mods, or go from Vanilla to a mod loader or modpack; anything else needs a new world from Create World. Stop Minecraft before changing the engine of a world with no save. Switching its loader or pack sets aside the previous setup files. For hand-picked mods, every player needs the same loader and Minecraft version plus the client-required mods at matching versions. For a modpack, every player needs the matching client pack. Modded servers also need more memory — set Standard or High under Configure Server.',
     ),
     allowedStatuses: 'any',
     group: i18n('Setup'),
@@ -36,16 +35,6 @@ export const modLoader = sdk.Action.withInput(
           { world },
         ),
       )
-    }
-    if (!(await worldExists(world))) {
-      const status = await sdk.getStatus(effects).once()
-      if (status?.started || status?.desired.main !== 'stopped') {
-        throw new Error(
-          i18n(
-            'Stop Minecraft before changing the engine of a world that is still generating.',
-          ),
-        )
-      }
     }
     await saveWorldEngine(effects, world, input.loader, current)
   },

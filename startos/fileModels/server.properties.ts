@@ -70,7 +70,8 @@ const shape = z.looseObject({
 
 export type ServerProperties = z.infer<typeof shape>
 
+// The package's copy; main writes it into the selected world's server folder.
 export const serverProperties = FileHelper.ini(
-  { base: sdk.volumes.main, subpath: 'server.properties' },
+  { base: sdk.volumes.main, subpath: 'start9/server.properties' },
   shape,
 )

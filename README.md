@@ -65,24 +65,30 @@ The server image is built through the root `Dockerfile`, a temporary layer that 
 
 ## Volume and Data Layout
 
-One volume, holding the server's entire data directory.
+One volume, holding a server folder for every world plus the package's own files.
 
-| Volume | Mount Point | Purpose                                                 |
-| ------ | ----------- | ------------------------------------------------------- |
-| `main` | `/data`     | Worlds, configuration, mods, and the console's database |
+| Volume | Mount Point | Purpose                                                           |
+| ------ | ----------- | ----------------------------------------------------------------- |
+| `main` | `/data`     | The selected world's server folder, with `start9/` mounted inside |
 
-| Path                        | Written by    | Holds                                                                 |
-| --------------------------- | ------------- | --------------------------------------------------------------------- |
-| `<world-name>/`             | Minecraft     | One directory per world, each with `level.dat`                        |
-| `server.properties`         | Both          | The server configuration                                              |
-| `start9/store.json`         | Actions       | Memory, credentials, world selection, engines and seeds               |
-| `start9/modpacks/`          | Actions       | One `.mrpack` per pack-file world, uploaded or downloaded from a link |
-| `start9/installed-pack-key` | Server runner | Cache key for the last applied hosted pack and its exclusions         |
-| `start9/jre/<version>/`     | `ensure-jre`  | A downloaded Java runtime, replaced when Adoptium has a newer build   |
-| `rcon-db/`                  | The console   | Its own settings and widgets                                          |
-| `mods/`                     | The image     | Mods downloaded for a modded server, or installed from a pack         |
+| Path                                 | Written by    | Holds                                                                                                                              |
+| ------------------------------------ | ------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `instances/<world>/`                 | The image     | One world's whole server folder: jars, `libraries/`, `mods/`, `config/`, logs, installer manifests and its own `server.properties` |
+| `instances/<world>/world/`           | Minecraft     | The save, with `level.dat`                                                                                                         |
+| `instances/<world>/.start9-pack-key` | Server runner | Cache key for the hosted pack and exclusions last applied in that folder                                                           |
+| `start9/server.properties`           | Actions       | The package's server settings, copied into the selected world's folder on start                                                    |
+| `start9/players/`                    | Minecraft     | `whitelist.json`, `ops.json`, `banned-players.json`, `banned-ips.json`, shared by every world                                      |
+| `start9/store.json`                  | Actions       | Memory, credentials, world selection, engines and seeds                                                                            |
+| `start9/modpacks/`                   | Actions       | One `.mrpack` per pack-file world, uploaded or downloaded from a link                                                              |
+| `start9/jre/<version>/`              | `ensure-jre`  | A downloaded Java runtime, replaced when Adoptium has a newer build                                                                |
+| `rcon-db/`                           | The console   | Its own settings and widgets                                                                                                       |
+| `replaced/<world>/<time>/`           | Mod Loader    | Setup files set aside when a world with no save switched loader                                                                    |
 
-**Saved worlds are discovered from the filesystem.** A directory containing `level.dat` or its Minecraft backup `level.dat_old` is a save. The world actions use `level.dat` for metadata and include staged worlds from the store even before a save folder exists.
+**Each world runs in its own server folder.** `main` mounts `instances/<selected world>` at `/data` and `start9/` at `/data/start9` inside it, so the image, the loader and any pack write only into that world's folder. Worlds never share mods, configs, libraries or a half-finished pack install; a modded world's folder costs its own copy of the loader and libraries. Each folder's `server.properties` is the package's copy plus `level-name=world` and that world's seed, written before the image starts. The chosen name identifies the outer folder, not a path inside the server. Minecraft rewrites its own copy freely.
+
+**The player lists are one set for the whole server.** Each world's folder links `whitelist.json`, `ops.json`, `banned-players.json` and `banned-ips.json` to `/data/start9/players/` (`prepareInstance` in `startos/worlds.ts`). Minecraft rewrites those files in place, so writes go through the links. A pack's override extraction would replace a link with its own file, so the four names are in the pack exclusions.
+
+**Saved worlds are discovered from the filesystem.** A world is `instances/<world>/world/` holding `level.dat` or its Minecraft backup `level.dat_old`. The world actions use `level.dat` for metadata and include staged worlds from the store even before a save folder exists.
 
 The console's database is a **subpath of the same volume** mounted into its own container, so it is captured by the same backup as everything else.
 
@@ -90,12 +96,12 @@ The console's database is a **subpath of the same volume** mounted into its own 
 
 Two models, read two different ways — and the difference is deliberate.
 
-| File                | Format | Modelled                | Written by                    |
-| ------------------- | ------ | ----------------------- | ----------------------------- |
-| `server.properties` | INI    | Yes — `FileHelper.ini`  | Actions, and Minecraft itself |
-| `start9/store.json` | JSON   | Yes — `FileHelper.json` | Actions only                  |
+| File                       | Format | Modelled                | Written by                                        |
+| -------------------------- | ------ | ----------------------- | ------------------------------------------------- |
+| `start9/server.properties` | INI    | Yes — `FileHelper.ini`  | Actions; `main` copies it into the world's folder |
+| `start9/store.json`        | JSON   | Yes — `FileHelper.json` | Actions only                                      |
 
-**The store is read reactively; `server.properties` is not.** Minecraft truncates and rewrites its properties file on every load, and during that window the file parses as empty — which would look like a changed value and restart the service in a loop. So the properties are read once at start, and the actions that change only that file call for a restart themselves.
+**The store is read reactively; `server.properties` is read once at start**, and the actions that change only that file call for a restart themselves.
 
 Three properties are **pinned rather than merely defaulted**: RCON being enabled, the RCON port, and the server port. They are `z.literal(...).catch(...)`, so an edited value is **repaired on read** — the package's control plane and its health check both depend on them.
 
@@ -103,7 +109,7 @@ The RCON password is generated once at install and lives in the same file. It is
 
 `server.properties` also holds everything the **Configure Server** action edits — game mode, difficulty, distances, PvP, whitelist enforcement, MOTD — with each field validated and range-checked on read, so a hand-edited nonsense value falls back to its default rather than failing the start.
 
-The store holds memory, console credentials, `selectedWorld`, and `worlds`, each world's **engine** and optional generation seed keyed by its folder name. An engine is Vanilla; NeoForge or Fabric with a Minecraft version, an optional loader build and a mod list; or a modpack pinned to one Modrinth version or kept as a pack file, with its Minecraft release and loader. Startup reads the selected world and its engine together, then applies its `level-name` and `level-seed` to `server.properties`. Selection never rewrites those launch values while the previous server may still be opening its save. Java is never stored. A world without an engine cannot be started.
+The store holds memory, console credentials, `selectedWorld`, and `worlds`, each world's **engine** and optional generation seed keyed by its folder name. An engine is Vanilla; NeoForge or Fabric with a Minecraft version, an optional loader build and a mod list; or a modpack pinned to one Modrinth version or kept as a pack file, with its Minecraft release and loader. Startup reads the selected world and its engine together, then writes the fixed save directory and that world's seed to its `server.properties`. Selection never rewrites the previous server's launch file. Java is never stored. A world without an engine cannot be started.
 
 ## Dependencies
 
@@ -154,16 +160,15 @@ The gameplay settings and the memory allocation.
 
 Changes the engine of the configured world: Vanilla, NeoForge or Fabric with a Minecraft version, an optional loader build and a mod list, or a Modrinth modpack, which brings its own Minecraft version, loader build, mods, configs and overrides. The same engine form appears in Create World and Set World Engine; the rules below are the ones that differ between them.
 
-- **A generated world's engine only moves up.** `engineChangeError` in `startos/engines.ts` refuses an engine whose Minecraft version is older than the world's `level.dat` records or its current engine runs, and any change of loader or pack except from Vanilla to a mod loader or modpack. A modpack upgrade must retain its loader and pack identity (the same Modrinth project, or a file whose index carries the same name). Startup and Select World also check the saved version; a missing or unrecognized version in an existing save is not treated as a new world. A staged world can take any valid engine while stopped.
+- **A generated world's engine only moves up.** `engineChangeError` in `startos/engines.ts` refuses an engine whose Minecraft version is older than the world's `level.dat` records or its current engine runs, and any change of loader or pack except from Vanilla to a mod loader or modpack. A modpack upgrade must retain its loader and pack identity (the same Modrinth project, or a file whose index carries the same name). Startup and Select World also check the saved version; a missing or unrecognized version in an existing save is not treated as a new world. A world with no save yet can take any valid engine while stopped. If that changes its loader or pack, `setAsideInstance` moves its server folder to `replaced/<world>/<time>/` before saving the new engine. Startup waits for that change to finish and holds the layout until shutdown. Delete World also requires a stopped layout and removes those folders with the world.
 - **The engine is validated on its own first** (`engineError`): a Minecraft version must be a full release number (`26.4`, not `26.4-rc-1`), and a pinned NeoForge build must target the chosen release, because the image installs the release the build targets. The legacy `1.20.1` artifact is exempt.
 - **Minecraft Version suggests stable releases.** The form reads Fabric's stable entries from `meta.fabricmc.net/v2/versions/game` and maps NeoForge release builds from `maven.neoforged.net` to Minecraft versions. The NeoForge list also includes the pinned image's legacy release from `net.neoforged:forge`. The form prefills saved versions in **Enter a version** independently of the catalog. An unconfigured loader also starts in manual mode if its default is absent or the lookup fails or times out after 5 s. The list does not guarantee compatible mods.
 - **The loader build floats unless pinned to an exact build.** With either loader's version empty or `latest`, the image resolves the newest release for the Minecraft version on each start. NeoForge's `beta` selector floats on the beta channel. The package passes the value as `NEOFORGE_VERSION` or `FABRIC_LOADER_VERSION`. NeoForge refuses clients on a different build; Fabric does not check.
 - **A modpack is pinned when saved.** A Modrinth slug, project ID or project page URL resolves to the newest release; a version page URL pins that version. The package reads the same primary archive the image will install for its exact Minecraft release and loader. The project slug and version ID go to `MODRINTH_MODPACK` and `MODRINTH_VERSION`. Saving the prefilled version URL keeps the pin without downloading the archive again. Entering the project again looks up its newest release. Direct `.mrpack` links are downloaded once and kept like uploads.
 - **New pack files live in `start9/modpacks/`**, one per world under a random name, so no world's pack replaces another's. Uploads are limited to 512 MiB and validated by their root `modrinth.index.json`, which also supplies the Minecraft version and the pack name. A file replaced by a new upload is removed after the engine is saved; one stored for an engine that is then refused is removed straight away. An upload left empty keeps the pack already stored. Completed uploads whose action never runs can remain as `.modpack-upload-*.mrpack` files on the volume.
 - **Force Re-sync** sets `MODRINTH_FORCE_SYNCHRONIZE` on every start until turned off. Hosted packs also re-sync when the installed pack or exclusion settings differ from the selected engine. Local archives are processed on each start.
-- **Switching modes removes only installer-tracked files under `mods/`.** This prevents jars from the prior mode loading alongside the new selection while preserving manually added mods, worlds, and configuration. Each installer retains its own manifest so returning to that mode restores its files normally.
 - **`VERSION` is not set for a modpack.** The pinned version selects Minecraft and its loader.
-- **Exclude Files** matches paths of the pack's listed files only; it does not filter the pack's `overrides/`. The package always excludes `server.properties` and `start9/` from both indexed files and override trees; other pack configuration applies normally.
+- **Exclude Files** matches paths of the pack's listed files only; it does not filter the pack's `overrides/`. The package excludes `server.properties`, `start9/`, the player lists and any existing save from both indexed files and override trees. It removes those paths from the prior installer manifest before syncing so cleanup cannot delete them. A pack can supply an initial save; other pack configuration applies normally.
 - **Cost:** the service restarts, downloading a Java it has not used before, and, for a modded start, re-downloads mods; a modpack start installs the pack.
 - **Carries a warning.** Hand-picked installs require matching loader and Minecraft versions plus the client-required mods; modpack players install the matching client pack.
 
@@ -195,7 +200,7 @@ Stores a new world's engine and optional seed, then selects it. Minecraft genera
 
 #### Set World Engine
 
-Gives an engine to a world that has none: a legacy or imported save, or an ungenerated configured world whose engine could not be migrated. A saved world needs a readable Minecraft release in `level.dat` and an engine on that release or newer. On update, the migration gives the configured world the compatible engine its old settings described, otherwise it waits for this action. Migration keeps readable legacy pack files where they are and adopts a hosted version only when its installed manifest matches the old source.
+Gives an engine to a world that has none: a legacy or imported save, or an ungenerated configured world whose engine could not be migrated. A saved world needs a readable Minecraft release in `level.dat` and an engine on that release or newer. On update, the migration gives the configured world the compatible engine its old settings described, otherwise it waits for this action. Migration keeps uploaded packs and moves the direct-link cache to `start9/modpacks/legacy-direct.mrpack`. It adopts a hosted version only when the manifest matches the old source. If migration cannot verify a compatible engine, the old server's mods and overrides are retained outside the world's server folder; an adopted engine does not load them automatically.
 
 #### Select World
 
@@ -207,7 +212,7 @@ Permanently deletes a world directory.
 
 - **Only when the service is stopped**, and only for a world that is not the configured one — switch first.
 - No world is preselected, and it requires typing `DELETE` to confirm.
-- **Irreversible.** There is no trash; the backup is the only recovery. The world's engine and any pack file it kept go with it.
+- **Irreversible.** There is no trash; the backup is the only recovery. The world's whole server folder (its mods, configs and libraries), its engine and any pack file it kept go with it.
 
 ### Info
 
@@ -254,7 +259,7 @@ The modded grace period is ten times the vanilla one because a modded first star
 
 ## Backups and Restore
 
-The `main` volume is copied wholesale — `sdk.Backups.ofVolumes('main')` — which is every world, the configuration, the mods, and the console's database.
+The `main` volume is copied wholesale — `sdk.Backups.ofVolumes('main')` — which is every world's server folder, the package's files, the shared player lists, and the console's database. The player-list links are restored as links.
 
 **A running server is flushed first.** The pre-backup step connects over RCON and issues a save, so what gets copied is a consistent world rather than one mid-write. If the server is running and that flush cannot be performed, **the backup fails** rather than quietly capturing a torn save.
 
@@ -272,7 +277,7 @@ A restored instance comes back with the same worlds, console and RCON passwords,
 6. **Deleting a world requires stopping the service**, and cannot target the active world.
 7. **Individual mods come from Modrinth only**, by project slug. A whole pack can be uploaded as a `.mrpack`, which is the way to bring in a mod from anywhere else.
 8. **Backups of a running server depend on RCON**; a failed flush aborts the backup by design.
-9. **`server.properties` is managed by the package.** The image's own environment-variable generation is disabled, so settings not exposed by an action must be edited in the file.
+9. **`server.properties` is managed by the package.** The image's own environment-variable generation is disabled, so settings not exposed by an action must be edited in `start9/server.properties`; a world folder's copy is overwritten on start.
 10. **A cached Java may be out of date while an update is unavailable.** The server checks again on the next start; there is no action to refresh or remove a runtime.
 
 ---
@@ -292,9 +297,9 @@ subcontainers:
   - rcon-sub # rcon-web-admin from a digest-pinned itzg/rcon, on Node.js, plus two frontend patches
   - rcon-proxy-sub # nginx; unifies the console's http + websocket ports and rewrites /wsconfig
 volumes:
-  main: /data # worlds, server.properties, start9/store.json, start9/modpacks/, start9/jre/, rcon-db/
+  main: /data # instances/<world>/ mounted at /data, start9/ at /data/start9; rcon-db/ into the console
 file_models:
-  - server.properties # ini; read .once() because Minecraft rewrites it on every load
+  - start9/server.properties # ini; read .once(); copied into instances/<world>/server.properties with level-name=world and the saved seed
   - start9/store.json # json; watch the selection, its engine and seed, memory and console credentials
 startos_managed_env_vars:
   - EULA
@@ -313,7 +318,7 @@ startos_managed_env_vars:
   - MODRINTH_VERSION # Modrinth modpack only: the pinned version ID
   - MODRINTH_FORCE_SYNCHRONIZE # modpack only, when Force Re-sync is on or the hosted pack cache key differs
   - MODRINTH_EXCLUDE_FILES # modpack only; package protections plus user exclusions
-  - MODRINTH_OVERRIDES_EXCLUSIONS # modpack only; protects server.properties and start9/**
+  - MODRINTH_OVERRIDES_EXCLUSIONS # protects server config, shared player lists and existing saves
 dependencies: [] # modded starts need internet (Modrinth, and Adoptium for a Java not yet downloaded); uploaded packs can list remote downloads
 interfaces:
   web-admin: { type: ui, port: 8080 } # nginx in front of the console; console's own login

@@ -71,9 +71,7 @@ export const engineError = (engine: Engine): string | null => {
     : null
 }
 
-// A world can gain a loader, but never trade one loader or pack for another.
-const keepsLineage = (current: Engine, next: Engine): boolean => {
-  if (current.loader === 'vanilla') return true
+export const sameLineage = (current: Engine, next: Engine): boolean => {
   if (current.loader !== next.loader) return false
   if (current.loader !== 'modpack' || next.loader !== 'modpack') return true
   if (current.packLoader !== next.packLoader) return false
@@ -112,16 +110,17 @@ export const engineChangeError = async (
   world: string,
   current: Engine | null,
   next: Engine,
+  hasSave: boolean,
 ): Promise<string | null> => {
   const invalid = engineError(next)
   if (invalid) return invalid
-  if (!(await worldExists(world))) return null
+  if (!hasSave) return null
   const target = engineMinecraftVersion(next)
   const error =
     (await savedVersionError(world, target)) ??
     (current && downgradeError(world, target, engineMinecraftVersion(current)))
   if (error) return error
-  if (current && !keepsLineage(current, next)) {
+  if (current && current.loader !== 'vanilla' && !sameLineage(current, next)) {
     return i18n(
       'The world "${world}" runs on ${current}. Moving it to ${next} can break it; use Create World to start a world on ${next}.',
       {

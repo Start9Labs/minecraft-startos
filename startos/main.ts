@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
+import type { T } from '@start9labs/start-sdk'
 import { serverProperties } from './fileModels/server.properties'
 import { engineBootError, engineJava, engineMinecraftVersion } from './engines'
 import {
@@ -8,7 +9,7 @@ import {
   worldSettings,
 } from './fileModels/store.json'
 import { i18n } from './i18n'
-import { removeTrackedMods } from './modpacks'
+import { protectPackPaths } from './modpacks'
 import { sdk } from './sdk'
 import { StartupProgress } from './startupProgress'
 import {
@@ -23,6 +24,12 @@ import {
   webAdminProxyPort,
   webAdminWsPort,
 } from './utils'
+import {
+  buildOnWorldLayout,
+  instanceSaveFolder,
+  instanceSubpath,
+  prepareInstance,
+} from './worlds'
 
 // Must match the rcon-web-admin version in the FROM line of rcon.Dockerfile.
 // The image installs to /opt/rcon-web-admin-<version>/, and we mount a
@@ -83,7 +90,7 @@ server {
 }
 `.trimStart()
 
-export const main = sdk.setupMain(async ({ effects }) => {
+const minecraftDaemons = async (effects: T.Effects) => {
   console.log('Starting Minecraft!')
 
   const store = await storeJson
@@ -111,10 +118,18 @@ export const main = sdk.setupMain(async ({ effects }) => {
 
   const props = await serverProperties.read().once()
   if (!props) throw new Error('no server.properties')
-  await serverProperties.merge(effects, {
-    'level-name': world,
-    'level-seed': settings?.seed ?? '',
-  })
+  const instance = instanceSubpath(world)
+  await prepareInstance(world)
+  await serverProperties
+    .withPath({
+      base: sdk.volumes.main,
+      subpath: `${instance}/server.properties`,
+    })
+    .merge(effects, {
+      ...props,
+      'level-name': instanceSaveFolder,
+      'level-seed': settings?.seed ?? '',
+    })
 
   const rconProxySub = sdk.SubContainer.of(
     effects,
@@ -143,8 +158,14 @@ export const main = sdk.setupMain(async ({ effects }) => {
     sdk.Mounts.of()
       .mountVolume({
         volumeId: 'main',
-        subpath: null,
+        subpath: instance,
         mountpoint: '/data',
+        readonly: false,
+      })
+      .mountVolume({
+        volumeId: 'main',
+        subpath: 'start9',
+        mountpoint: '/data/start9',
         readonly: false,
       })
       .mountAssets({ subpath: null, mountpoint: '/start9' }),
@@ -156,20 +177,11 @@ export const main = sdk.setupMain(async ({ effects }) => {
       ? `/data/start9/jre/${javaVersion}`
       : undefined
 
-  if (isModpack) {
-    await removeTrackedMods('.modrinth-manifest.json')
-  } else if (isModded) {
-    await removeTrackedMods('.modrinth-modpack-manifest.json')
-  } else {
-    await removeTrackedMods('.modrinth-manifest.json')
-    await removeTrackedMods('.modrinth-modpack-manifest.json')
-  }
-
   const minecraftEnv: Record<string, string> = {
     // CVE-2026-114938: Java 8 skips this flags file but rejects -XX:-UseBASE64Intrinsics inline.
     JAVA_TOOL_OPTIONS: '-XX:Flags=/start9/java-security.flags',
     EULA: 'TRUE',
-    LEVEL: world,
+    LEVEL: instanceSaveFolder,
     TYPE: {
       vanilla: 'VANILLA',
       neoforge: 'NEOFORGE',
@@ -189,10 +201,10 @@ export const main = sdk.setupMain(async ({ effects }) => {
     minecraftEnv.PATH = `${jre}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`
   }
   if (engine.loader === 'modpack') {
-    minecraftEnv.MODRINTH_OVERRIDES_EXCLUSIONS = 'server.properties,start9/**'
+    const exclusions = await protectPackPaths(effects, world)
+    minecraftEnv.MODRINTH_OVERRIDES_EXCLUSIONS = exclusions.overrides
     minecraftEnv.MODRINTH_EXCLUDE_FILES = [
-      'server.properties',
-      'start9/',
+      exclusions.indexed,
       engine.excludeFiles,
     ]
       .filter(Boolean)
@@ -202,17 +214,9 @@ export const main = sdk.setupMain(async ({ effects }) => {
       const { project, versionId } = engine.source
       minecraftEnv.MODRINTH_MODPACK = project
       minecraftEnv.MODRINTH_VERSION = versionId
-      minecraftEnv.START9_PACK_CACHE_KEY_FILE =
-        '/data/start9/installed-pack-key'
+      minecraftEnv.START9_PACK_CACHE_KEY_FILE = '/data/.start9-pack-key'
       minecraftEnv.START9_PACK_CACHE_KEY = createHash('sha256')
-        .update(
-          JSON.stringify([
-            project,
-            versionId,
-            minecraftEnv.MODRINTH_EXCLUDE_FILES,
-            minecraftEnv.MODRINTH_OVERRIDES_EXCLUSIONS,
-          ]),
-        )
+        .update(JSON.stringify([project, versionId, engine.excludeFiles]))
         .digest('hex')
     } else {
       minecraftEnv.MODRINTH_MODPACK = `/data/${engine.source.path}`
@@ -288,7 +292,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
           }
 
           attempt?.markReady()
-          const status = await readServerStatus(engine)
+          const status = await readServerStatus(world, engine)
           return attempt === startup.boot
             ? { ...ready, message: describeServer(status) }
             : startup.unavailable()
@@ -344,4 +348,8 @@ export const main = sdk.setupMain(async ({ effects }) => {
       },
       requires: ['rcon-admin'],
     })
-})
+}
+
+export const main = sdk.setupMain(async ({ effects }) => ({
+  build: () => buildOnWorldLayout(() => minecraftDaemons(effects)),
+}))

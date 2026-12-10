@@ -8,6 +8,7 @@ import {
 } from './fileModels/store.json'
 import { i18n } from './i18n'
 import { sdk } from './sdk'
+import { instanceSubpath } from './worlds'
 import { gamePort, rconPort } from './utils'
 
 const nonEmptyString = z.string().min(1)
@@ -56,25 +57,30 @@ type ServerStatus = {
     }
 )
 
-const readVolumeText = (name: string) =>
-  readFile(sdk.volumes.main.subpath(name), 'utf8').catch(() => undefined)
+const readInstanceText = (world: string, name: string) =>
+  readFile(
+    sdk.volumes.main.subpath(`${instanceSubpath(world)}/${name}`),
+    'utf8',
+  ).catch(() => undefined)
 
-const readManifest = async (name: string): Promise<unknown> => {
+const readManifest = async (world: string, name: string): Promise<unknown> => {
   try {
-    return JSON.parse((await readVolumeText(name)) ?? 'null')
+    return JSON.parse((await readInstanceText(world, name)) ?? 'null')
   } catch {
     return undefined
   }
 }
 
-const readInstallation = async (loader: InstalledLoader) =>
+const readInstallation = async (world: string, loader: InstalledLoader) =>
   loaderManifests[loader].safeParse(
-    await readManifest(`.${loader}-manifest.json`),
+    await readManifest(world, `.${loader}-manifest.json`),
   ).data
 
 // The Modrinth manifest records dependencies, not the selected loader.
-const readPackLoader = async (): Promise<InstalledLoader | undefined> => {
-  const results = await readVolumeText('.install-modrinth.env')
+const readPackLoader = async (
+  world: string,
+): Promise<InstalledLoader | undefined> => {
+  const results = await readInstanceText(world, '.install-modrinth.env')
   const loader = /^TYPE="([A-Z]+)"$/m.exec(results ?? '')?.[1].toLowerCase()
   return loader && Object.hasOwn(loaderManifests, loader)
     ? (loader as InstalledLoader)
@@ -106,6 +112,7 @@ export const checkServerReady = async (effects: T.Effects) => {
 
 /** Takes the engine of the boot that passed readiness. */
 export const readServerStatus = async (
+  world: string,
   engine: Engine,
 ): Promise<ServerStatus> => {
   const javaVersion = engineJava(engine)
@@ -118,8 +125,8 @@ export const readServerStatus = async (
   }
 
   if (engine.loader === 'modpack') {
-    const loader = await readPackLoader()
-    const installed = loader ? await readInstallation(loader) : undefined
+    const loader = await readPackLoader(world)
+    const installed = loader ? await readInstallation(world, loader) : undefined
     return {
       modLoader: 'modpack',
       javaVersion,
@@ -128,7 +135,7 @@ export const readServerStatus = async (
     }
   }
 
-  const installed = await readInstallation(engine.loader)
+  const installed = await readInstallation(world, engine.loader)
   return {
     modLoader: engine.loader,
     javaVersion,

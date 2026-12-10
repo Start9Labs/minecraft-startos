@@ -1,6 +1,20 @@
 import { constants } from 'node:fs'
 import type { Stats } from 'node:fs'
-import { access, lstat, readFile, readdir, stat } from 'node:fs/promises'
+import {
+  access,
+  chown,
+  lchown,
+  lstat,
+  mkdir,
+  readFile,
+  readdir,
+  readlink,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import type { T } from '@start9labs/start-sdk'
 import { parse as parseNbt, simplify } from 'prismarine-nbt'
 import { type StoreConfig, storeJson } from './fileModels/store.json'
@@ -25,10 +39,36 @@ const difficulties = {
 const isErrnoException = (error: unknown): error is NodeJS.ErrnoException =>
   typeof error === 'object' && error !== null && 'code' in error
 
-const getWorldPath = (worldName: string): string =>
-  sdk.volumes.main.subpath(worldName)
-const getLevelDatPath = (worldName: string): string =>
-  sdk.volumes.main.subpath(`${worldName}/${levelDatFilename}`)
+export const instancesFolder = 'instances'
+// The selected name identifies the server folder, not a path inside it.
+export const instanceSaveFolder = 'world'
+const maxWorldNameLength = 128
+const invalidWorldNamePattern = /[\/\\\0]/
+
+export const isValidWorldName = (name: string): boolean =>
+  name.length > 0 &&
+  name.length <= maxWorldNameLength &&
+  name !== '.' &&
+  name !== '..' &&
+  name !== '__proto__' &&
+  !invalidWorldNamePattern.test(name)
+
+const worldSubpath = (parent: string, world: string) => {
+  if (!isValidWorldName(world)) throw new Error(`Invalid world name: ${world}`)
+  return `${parent}/${world}`
+}
+
+export const instanceSubpath = (world: string) =>
+  worldSubpath(instancesFolder, world)
+export const instanceSaveSubpath = (world: string) =>
+  `${instanceSubpath(world)}/${instanceSaveFolder}`
+
+const getInstancePath = (world: string) =>
+  sdk.volumes.main.subpath(instanceSubpath(world))
+const getWorldPath = (world: string) =>
+  sdk.volumes.main.subpath(instanceSaveSubpath(world))
+const getLevelDatPath = (world: string) =>
+  `${getWorldPath(world)}/${levelDatFilename}`
 
 const asNumber = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null
@@ -168,7 +208,9 @@ const readWorldMetadata = async (worldName: string): Promise<WorldMetadata> => {
   }
 }
 
-const pathExists = async (inspect: Promise<unknown>): Promise<boolean> => {
+export const pathExists = async (
+  inspect: Promise<unknown>,
+): Promise<boolean> => {
   try {
     await inspect
     return true
@@ -179,19 +221,29 @@ const pathExists = async (inspect: Promise<unknown>): Promise<boolean> => {
 }
 
 export const worldPathTaken = (name: string) =>
-  pathExists(lstat(getWorldPath(name)))
+  pathExists(lstat(getInstancePath(name)))
 
-export const worldExists = async (name: string) => {
-  const path = getLevelDatPath(name)
+export const saveExists = async (subpath: string) => {
+  const path = sdk.volumes.main.subpath(`${subpath}/${levelDatFilename}`)
   return (
     (await pathExists(access(path, constants.F_OK))) ||
     (await pathExists(access(`${path}_old`, constants.F_OK)))
   )
 }
 
+export const worldExists = (name: string) =>
+  saveExists(instanceSaveSubpath(name))
+
 export const listWorldNames = async (): Promise<string[]> => {
-  const entries = await readdir(sdk.volumes.main.path, { withFileTypes: true })
-  const worldCandidates = entries.filter((entry) => entry.isDirectory())
+  const entries = await readdir(sdk.volumes.main.subpath(instancesFolder), {
+    withFileTypes: true,
+  }).catch((error: unknown) => {
+    if (isErrnoException(error) && error.code === 'ENOENT') return []
+    throw error
+  })
+  const worldCandidates = entries.filter(
+    (entry) => entry.isDirectory() && isValidWorldName(entry.name),
+  )
 
   const discoveredWorlds = await Promise.all(
     worldCandidates.map(async (entry) =>
@@ -253,3 +305,107 @@ export const worldMinecraftVersion = async (
   worldName: string,
 ): Promise<string | null> =>
   (await readWorldMetadata(worldName)).minecraftVersion
+
+// Minecraft updates the shared player lists in place.
+export const playerLists = [
+  'whitelist.json',
+  'ops.json',
+  'banned-players.json',
+  'banned-ips.json',
+] as const
+export const playersFolder = 'start9/players'
+
+export const prepareVolumeFolders = async (...folders: string[]) => {
+  const { uid, gid } = await stat(sdk.volumes.main.path)
+  for (const folder of folders) {
+    const path = sdk.volumes.main.subpath(folder)
+    await mkdir(path, { recursive: true })
+    await chown(path, uid, gid)
+  }
+  return { uid, gid }
+}
+
+/** Prepares a server folder with the shared player lists. */
+export const prepareInstance = async (world: string) => {
+  const { uid, gid } = await prepareVolumeFolders(
+    instancesFolder,
+    instanceSubpath(world),
+    playersFolder,
+  )
+  for (const list of playerLists) {
+    const shared = sdk.volumes.main.subpath(`${playersFolder}/${list}`)
+    if (!(await pathExists(lstat(shared)))) {
+      await writeFile(shared, '[]\n')
+      await chown(shared, uid, gid)
+    }
+    const link = `${getInstancePath(world)}/${list}`
+    const target = `/data/${playersFolder}/${list}`
+    const existing = await lstat(link).catch(() => null)
+    if (existing?.isSymbolicLink() && (await readlink(link)) === target)
+      continue
+    await rm(link, { force: true })
+    await symlink(target, link)
+    await lchown(link, uid, gid)
+  }
+}
+
+let worldLayoutChange = Promise.resolve()
+let worldLayoutInUse = false
+
+/** Startup waits for pending layout changes before reading the store. */
+export const changeWorldLayout = (change: () => Promise<void>) => {
+  const pending = worldLayoutChange.then(change)
+  worldLayoutChange = pending.catch(() => {})
+  return pending
+}
+
+/** Call only inside `changeWorldLayout`. */
+export const worldLayoutStopped = async (effects: T.Effects) => {
+  const status = await sdk.getStatus(effects).once()
+  return (
+    !worldLayoutInUse && !status?.started && status?.desired.main === 'stopped'
+  )
+}
+
+/** Holds the world layout from startup's config read through daemon shutdown. */
+export const buildOnWorldLayout = async (
+  prepare: () => Promise<T.DaemonBuildable>,
+) => {
+  let pending: Promise<void>
+  do {
+    pending = worldLayoutChange
+    await pending
+  } while (pending !== worldLayoutChange)
+  worldLayoutInUse = true
+  const release = () => {
+    worldLayoutInUse = false
+  }
+  try {
+    const running = await (await prepare()).build()
+    return { term: () => running.term().finally(release) }
+  } catch (error) {
+    release()
+    throw error
+  }
+}
+
+const replacedFolder = 'replaced'
+const replacedSubpath = (world: string) => worldSubpath(replacedFolder, world)
+
+/** Archives an unsaved world's server folder. Requires a stopped layout. */
+export const setAsideInstance = async (world: string) => {
+  if (!(await worldPathTaken(world))) return
+  const archive = replacedSubpath(world)
+  const time = new Date().toISOString().replace(/[:.]/g, '-')
+  await prepareVolumeFolders(replacedFolder, archive)
+  await rename(
+    getInstancePath(world),
+    sdk.volumes.main.subpath(`${archive}/${time}`),
+  )
+}
+
+export const removeSetAsideInstances = (world: string) =>
+  rm(sdk.volumes.main.subpath(replacedSubpath(world)), {
+    recursive: true,
+    force: true,
+  })

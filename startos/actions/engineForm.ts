@@ -9,7 +9,7 @@ import {
   type WorldSettings,
 } from '../fileModels/store.json'
 import { i18n } from '../i18n'
-import { engineChangeError, enginePackPath } from '../engines'
+import { engineChangeError, enginePackPath, sameLineage } from '../engines'
 import { supportedMinecraftVersions } from '../minecraftVersions'
 import {
   maximumUploadBytes,
@@ -19,6 +19,12 @@ import {
   storeUploadedPack,
 } from '../modpacks'
 import { sdk } from '../sdk'
+import {
+  changeWorldLayout,
+  setAsideInstance,
+  worldExists,
+  worldLayoutStopped,
+} from '../worlds'
 
 const { InputSpec, Value, Variants, List } = sdk
 
@@ -365,17 +371,31 @@ export const saveWorldEngine = async (
   const engine = await engineFromInput(choice, previous)
   const previousFile = enginePackPath(previous)
   const nextFile = enginePackPath(engine)
-  try {
-    const error = await engineChangeError(world, previous, engine)
-    if (error) throw new Error(error)
-  } catch (error) {
-    if (nextFile && nextFile !== previousFile) await removePackFile(nextFile)
-    throw error
-  }
-  const settings: WorldSettings = { engine, seed }
-  await storeJson.update(effects, (store) => {
-    if (!store) throw new Error(i18n('Configuration not found.'))
-    return { ...store, worlds: { ...store.worlds, [world]: settings } }
+  await changeWorldLayout(async () => {
+    try {
+      const stopped = previous && (await worldLayoutStopped(effects))
+      const hasSave = await worldExists(world)
+      const error = await engineChangeError(world, previous, engine, hasSave)
+      if (error) throw new Error(error)
+      if (previous && !hasSave) {
+        if (!stopped) {
+          throw new Error(
+            i18n(
+              'Stop Minecraft before changing the engine of a world with no save.',
+            ),
+          )
+        }
+        if (!sameLineage(previous, engine)) await setAsideInstance(world)
+      }
+    } catch (error) {
+      if (nextFile && nextFile !== previousFile) await removePackFile(nextFile)
+      throw error
+    }
+    const settings: WorldSettings = { engine, seed }
+    await storeJson.update(effects, (store) => {
+      if (!store) throw new Error(i18n('Configuration not found.'))
+      return { ...store, worlds: { ...store.worlds, [world]: settings } }
+    })
   })
   if (previousFile && previousFile !== nextFile)
     await removePackFile(previousFile)

@@ -2,28 +2,21 @@ import type { T } from '@start9labs/start-sdk'
 import { storeJson, worldSettings } from '../../fileModels/store.json'
 import { i18n } from '../../i18n'
 import { sdk } from '../../sdk'
-import { selectWorldForStart, worldPathTaken } from '../../worlds'
+import {
+  isValidWorldName,
+  selectWorldForStart,
+  worldPathTaken,
+} from '../../worlds'
 import { engineField, saveWorldEngine } from '../engineForm'
 
 const { InputSpec, Value } = sdk
-
-const maxWorldNameLength = 128
-const invalidWorldNamePattern = /[\/\\\0]/
-
-const isValidWorldName = (worldName: string): boolean =>
-  worldName.length > 0 &&
-  worldName.length <= maxWorldNameLength &&
-  worldName !== '.' &&
-  worldName !== '..' &&
-  worldName !== '__proto__' &&
-  !invalidWorldNamePattern.test(worldName)
 
 const inputSpec = async ({ effects }: { effects: T.Effects }) =>
   InputSpec.of({
     worldName: Value.text({
       name: i18n('New World Name'),
       description: i18n(
-        'The save folder name for the new world, which the server generates on its next start.',
+        'The name shown in the world list. The server generates the save on its next start.',
       ),
       required: true,
       default: '',

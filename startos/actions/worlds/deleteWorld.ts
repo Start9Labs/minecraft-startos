@@ -5,9 +5,12 @@ import { i18n } from '../../i18n'
 import { removePackFile } from '../../modpacks'
 import { sdk } from '../../sdk'
 import {
+  changeWorldLayout,
+  instanceSubpath,
   listKnownWorldNames,
+  removeSetAsideInstances,
   toWorldSelectValues,
-  worldExists,
+  worldLayoutStopped,
 } from '../../worlds'
 
 const { InputSpec, Value } = sdk
@@ -106,18 +109,22 @@ export const deleteWorld = sdk.Action.withInput(
       }
     }
 
-    if (await worldExists(input.worldName)) {
-      await rm(sdk.volumes.main.subpath(input.worldName), {
+    await changeWorldLayout(async () => {
+      if (!(await worldLayoutStopped(effects))) {
+        throw new Error(i18n('Stop Minecraft before deleting a world.'))
+      }
+      await rm(sdk.volumes.main.subpath(instanceSubpath(input.worldName)), {
         recursive: true,
         force: true,
       })
-    }
-    const settings = worldSettings(store, input.worldName)
-    await storeJson.update(effects, (store) => {
-      if (!store) return null
-      const { [input.worldName]: _deleted, ...worlds } = store.worlds
-      return { ...store, worlds }
+      await removeSetAsideInstances(input.worldName)
+      await storeJson.update(effects, (store) => {
+        if (!store) return null
+        const { [input.worldName]: _deleted, ...worlds } = store.worlds
+        return { ...store, worlds }
+      })
     })
+    const settings = worldSettings(store, input.worldName)
     const pack = enginePackPath(settings?.engine ?? null)
     if (pack) await removePackFile(pack)
   },

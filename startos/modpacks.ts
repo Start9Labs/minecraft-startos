@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
-import { z, type T } from '@start9labs/start-sdk'
+import { dirname, posix } from 'node:path'
+import { FileHelper, z, type T } from '@start9labs/start-sdk'
 import * as yauzl from 'yauzl'
 import {
   modpackFolder,
@@ -11,6 +11,12 @@ import {
 import { i18n } from './i18n'
 import { neoForgeVersionError } from './engines'
 import { sdk } from './sdk'
+import {
+  instanceSaveFolder,
+  instanceSubpath,
+  playerLists,
+  worldExists,
+} from './worlds'
 
 export const maximumUploadBytes = 512 * 1024 * 1024
 const maximumIndexBytes = 16 * 1024 * 1024
@@ -80,9 +86,42 @@ const modpackIndexSchema = z
     dependencies: packDependenciesSchema.strict(),
   })
   .passthrough()
-const installerManifestSchema = z
-  .object({ files: z.array(safeRelativePath) })
-  .passthrough()
+
+const installerManifest = z.looseObject({ files: z.array(z.string()) })
+
+/** Keeps the installer from writing or removing server-owned paths. */
+export const protectPackPaths = async (effects: T.Effects, world: string) => {
+  const paths = ['server.properties', 'start9', ...playerLists]
+  if (await worldExists(world)) paths.push(instanceSaveFolder)
+  const alternatives = paths
+    .map((path) => path.replaceAll('.', '\\.'))
+    .join('|')
+  const pattern = `^(?:${alternatives})(?:/.*)?$`
+  const protectedPath = new RegExp(pattern, 'i')
+  await FileHelper.string({
+    base: sdk.volumes.main,
+    subpath: `${instanceSubpath(world)}/.modrinth-modpack-manifest.json`,
+  }).update(effects, (raw) => {
+    if (raw === null) return null
+    let manifest: z.infer<typeof installerManifest>
+    try {
+      manifest = installerManifest.parse(JSON.parse(raw))
+    } catch {
+      return null
+    }
+    const files = manifest.files.filter(
+      (file) =>
+        !protectedPath.test(posix.normalize(file.replaceAll('\\', '/'))),
+    )
+    return files.length === manifest.files.length
+      ? null
+      : JSON.stringify({ ...manifest, files })
+  })
+  return {
+    overrides: paths.flatMap((path) => [path, `${path}/**`]).join(','),
+    indexed: `/${pattern}/`,
+  }
+}
 
 const openZip = (path: string): Promise<yauzl.ZipFile> =>
   new Promise((resolve, reject) => {
@@ -205,61 +244,6 @@ const readPackIndex = async (path: string): Promise<PackIndex> => {
     minecraftVersion: index.dependencies.minecraft,
     packName: index.name,
     packLoader,
-  }
-}
-
-const isMissing = (error: unknown): boolean =>
-  (error as NodeJS.ErrnoException).code === 'ENOENT'
-
-export const removeTrackedMods = async (
-  manifestName: '.modrinth-manifest.json' | '.modrinth-modpack-manifest.json',
-): Promise<void> => {
-  const volumeRoot = await fs.realpath(sdk.volumes.main.subpath(''))
-  const manifestPath = resolve(volumeRoot, manifestName)
-  const contents = await fs
-    .readFile(manifestPath, 'utf8')
-    .catch((error: unknown) => {
-      if (isMissing(error)) return null
-      throw error
-    })
-  if (contents === null) return
-
-  let files: string[]
-  try {
-    files = installerManifestSchema.parse(JSON.parse(contents)).files
-  } catch {
-    throw new Error(`Invalid ${manifestName}: expected a safe files array`)
-  }
-
-  for (const file of files) {
-    const normalized = file.replaceAll('\\', '/')
-    if (!normalized.startsWith('mods/')) continue
-
-    const target = resolve(volumeRoot, normalized)
-    const fromRoot = relative(volumeRoot, target)
-    if (isAbsolute(fromRoot) || fromRoot.startsWith(`..${sep}`)) {
-      throw new Error(`Invalid ${manifestName}: tracked mod escapes the volume`)
-    }
-
-    const targetStat = await fs.lstat(target).catch((error: unknown) => {
-      if (isMissing(error)) return null
-      throw error
-    })
-    if (targetStat === null) continue
-    if (!targetStat.isFile() && !targetStat.isSymbolicLink()) {
-      throw new Error(`Invalid ${manifestName}: tracked mod is not a file`)
-    }
-
-    const actualParent = await fs.realpath(dirname(target))
-    const parentFromRoot = relative(volumeRoot, actualParent)
-    if (
-      isAbsolute(parentFromRoot) ||
-      parentFromRoot === '..' ||
-      parentFromRoot.startsWith(`..${sep}`)
-    ) {
-      throw new Error(`Invalid ${manifestName}: tracked mod escapes the volume`)
-    }
-    await fs.rm(target, { force: true })
   }
 }
 

@@ -118,7 +118,7 @@ const dict = {
   // actions/createWorld.ts
   'Create World': 240,
   'New World Name': 243,
-  'The save folder name for the new world, which the server generates on its next start.': 244,
+  'The name shown in the world list. The server generates the save on its next start.': 244,
   'World Seed (Optional)': 245,
   'Seed used when generating this new world. Leave blank for random.': 246,
   'Leave blank for random': 247,
@@ -268,7 +268,7 @@ const dict = {
 
   // engines (per-world engine model)
   'A Modrinth modpack slug or project ID, a project page URL (its newest release), a version page URL (that version), or a direct URL to a .mrpack file.': 542,
-  'A world can move to a newer Minecraft version or loader build, change its mods, or go from Vanilla to a mod loader or modpack. Anything else needs a new world from Create World. For hand-picked mods, every player needs the same loader and Minecraft version plus the client-required mods at matching versions. For a modpack, every player needs the matching client pack. Modded servers also need more memory — set Standard or High under Configure Server.': 543,
+  'A saved world can move to a newer Minecraft version or loader build, change its mods, or go from Vanilla to a mod loader or modpack; anything else needs a new world from Create World. Stop Minecraft before changing the engine of a world with no save. Switching its loader or pack sets aside the previous setup files. For hand-picked mods, every player needs the same loader and Minecraft version plus the client-required mods at matching versions. For a modpack, every player needs the matching client pack. Modded servers also need more memory — set Standard or High under Configure Server.': 543,
   'Choose a world without an engine. If it has a save, its engine must run the Minecraft version it was last saved by, or a newer one.': 544,
   "Change the configured world's loader, Minecraft version, or mods": 545,
   'Choose an engine for the world "${world}" before starting the server': 546,
@@ -298,9 +298,10 @@ const dict = {
   'Where to get the pack. A Modrinth pack is pinned to one version when saved; save a project again to move to its newest release. A direct .mrpack link is downloaded once and kept, like an upload.': 571,
   'World Has No Engine': 572,
   'Cannot determine the Minecraft release that last saved "${world}".': 573,
-  'Stop Minecraft before changing the engine of a world that is still generating.': 574,
+  'Stop Minecraft before changing the engine of a world with no save.': 574,
   'Staged world': 575,
   'The modpack request took too long. Download the .mrpack and upload it instead.': 576,
+  'Stop Minecraft before deleting a world.': 577,
 } as const
 
 /**
