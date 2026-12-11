@@ -53,6 +53,7 @@ const shape = z.looseObject({
   'spawn-protection': iniNum
     .pipe(z.number().int().min(0))
     .catch(defaultSpawnProtection),
+  // An empty MOTD hides the server description.
   motd: z.string().catch(defaultMotd),
   'max-players': iniNum.pipe(z.number().int().min(1)).catch(defaultMaxPlayers),
   'pause-when-empty-seconds': iniNum

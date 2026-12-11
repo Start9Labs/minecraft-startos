@@ -157,13 +157,13 @@ const minecraftDaemons = async (effects: T.Effects) => {
     { imageId: 'minecraft-server' },
     sdk.Mounts.of()
       .mountVolume({
-        volumeId: 'main',
+        volume: sdk.volumes.main,
         subpath: instance,
         mountpoint: '/data',
         readonly: false,
       })
       .mountVolume({
-        volumeId: 'main',
+        volume: sdk.volumes.main,
         subpath: 'start9',
         mountpoint: '/data/start9',
         readonly: false,
@@ -305,7 +305,7 @@ const minecraftDaemons = async (effects: T.Effects) => {
         effects,
         { imageId: 'rcon' },
         sdk.Mounts.of().mountVolume({
-          volumeId: 'main',
+          volume: sdk.volumes.main,
           subpath: 'rcon-db',
           mountpoint: rconWebAdminDbPath,
           readonly: false,
