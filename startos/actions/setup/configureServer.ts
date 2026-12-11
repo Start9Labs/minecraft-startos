@@ -271,7 +271,7 @@ const inputSpec = InputSpec.of({
   motd: Value.text({
     name: i18n('Message of the Day (MOTD)'),
     description: i18n('Server description shown in the server list'),
-    required: true,
+    required: false,
     default: defaultMotd,
     placeholder: defaultMotd,
     masked: false,
@@ -318,7 +318,7 @@ export const configureServer = sdk.Action.withInput(
       hardcore: props.hardcore,
       spawnProtection: props['spawn-protection'],
       pauseWhenEmptySeconds: props['pause-when-empty-seconds'],
-      motd: props.motd,
+      motd: props.motd || null,
     }
   },
   async ({ effects, input }) => {
@@ -360,7 +360,7 @@ export const configureServer = sdk.Action.withInput(
       hardcore: input.hardcore,
       'spawn-protection': input.spawnProtection,
       'pause-when-empty-seconds': input.pauseWhenEmptySeconds,
-      motd: input.motd,
+      motd: input.motd ?? '',
     })
 
     await storeJson.merge(effects, { memory: resolvedMemory })

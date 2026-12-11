@@ -28,6 +28,8 @@ export const setInterfaces = sdk.setupInterfaces(async ({ effects }) => {
   const minecraftMulti = sdk.MultiHost.of(effects, 'minecraft-multi')
   const minecraftOrigin = await minecraftMulti.bindPort(gamePort, {
     protocol: null,
+    // Minecraft Query can listen on the game port over UDP.
+    transport: ['tcp', 'udp'],
     preferredExternalPort: gamePort,
     addSsl: null,
     secure: { ssl: false },
