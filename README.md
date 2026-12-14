@@ -51,13 +51,9 @@ Three images, and **the Java the server runs on is decided at start**.
 
 **The server image bundles one Java — the one vanilla needs — and every other Java is downloaded on demand.** Vanilla always runs on the bundled Java 25. A NeoForge, Fabric or modpack world runs on the Java its Minecraft version needs: `javaForMinecraft` in `startos/minecraftVersions.ts` maps a release to Mojang's `javaVersion.majorVersion` floors (Java 25, 21, 17, or 8). There is no Java setting. Any Java other than the bundled one is fetched from Adoptium by the `ensure-jre` oneshot into `start9/jre/<version>/` on the volume the first time it is needed, then put ahead of the image's own Java on the server process's `PATH`. `JAVA_HOME` is left pointing at the image's Java, which is what the image's own tooling (`mc-image-helper`) runs on; only the server, and the loader installers it spawns, see the chosen one. Selecting a world on another Minecraft version restarts the server onto that version's Java.
 
-**JVM security default:** the common server environment sets `JAVA_TOOL_OPTIONS=-XX:Flags=/start9/java-security.flags`. Its single line, `-UseBASE64Intrinsics`, disables the intrinsic in bundled Java/helper processes and PATH-selected Java 17/21/25, including cached JREs. This mitigates CVE-2026-114938 (Java4Shell) on affected AVX-512 VBMI x86 processors; ARM is unaffected. Java 8 skips flags files named in `JAVA_TOOL_OPTIONS`; putting the unsupported intrinsic flag directly in that variable breaks Java 8 startup.
-
-The package exposes no custom JVM-option setting, and the image regenerates `user_jvm_args.txt` on each `run.sh` launch. Modpack overrides can nevertheless replace `run.sh`: the helper extracts them before reusing an already-installed loader. A pack-supplied startup script can pass a later opposing flag or replace the environment. The mitigation does not rewrite pack startup scripts.
-
 On every start the oneshot asks Adoptium for the latest build of the selected Java line. It checks that build against `start9/jre/<version>/.adoptium-release` and downloads it if the marker differs or is missing. It verifies the archive's SHA-256 against the Adoptium API, unpacks it beside the installed runtime, and removes the emSign roots from the new `cacerts` before activation. If the refresh fails, it keeps the cached runtime. The oneshot checks the cached `cacerts` and removes those roots on starts without an update. If activation was interrupted after moving the old runtime aside, the next start restores it before checking Adoptium.
 
-The server image is built through the root `Dockerfile`, a temporary layer that upgrades Ubuntu's `ca-certificates` and removes the emSign roots from the bundled Java's `cacerts`; it comes out once upstream ships an image built on fixed stores. The server image and the `itzg/rcon` image the console's code is taken from are **pinned by digest**, so a rebuild produces the same bits rather than following a moving tag. The downloaded runtimes are not pinned: each is the latest GA build of its release line at download time.
+The server image is built through the root `Dockerfile`, a layer that upgrades Ubuntu's `ca-certificates` and removes the emSign roots from the bundled Java's `cacerts`. It stays on every bump, and is a no-op once upstream's image no longer carries those roots. The server image and the `itzg/rcon` image the console's code is taken from are **pinned by digest**, so a rebuild produces the same bits rather than following a moving tag. The downloaded runtimes are not pinned: each is the latest GA build of its release line at download time.
 
 **The console image is built here, not consumed as-is.** It copies rcon-web-admin, with its installed dependencies and core widgets, out of the `itzg/rcon` image and runs it on a digest-pinned Node.js runtime. It also applies two patches to rcon-web-admin's browser code — a `history.pushState` call that throws and takes the page down with it, and a dropdown that renders empty until it is refreshed. The build fails loudly if either patch no longer applies, rather than silently shipping an unpatched console.
 
@@ -309,7 +305,6 @@ startos_managed_env_vars:
   - VERSION
   - INIT_MEMORY
   - MAX_MEMORY
-  - JAVA_TOOL_OPTIONS # names the Base64-intrinsics flags file; Java 8 skips that file
   - RCON_PASSWORD
   - SKIP_SERVER_PROPERTIES
   - PATH # when the engine needs a downloaded Java; JAVA_HOME stays the image's
