@@ -81,7 +81,7 @@ const dict = {
   Mods: 158,
   'Mods to install from Modrinth. Dependencies download automatically. Every client must install the client-required mods at matching versions.': 159,
   'Modrinth Project Slug': 160,
-  "The part of the mod's Modrinth address after /mod/, or its project ID.": 161,
+  "The part of the mod's Modrinth address after /mod/, or its project ID. A row left empty is ignored.": 161,
   Version: 162,
   'Which build of the mod to install.\n- Latest release: the newest stable build\n- Latest beta: the newest beta or stable build, for mods that publish only betas\n- Latest alpha: the newest build of any kind\n- Pin a specific version: one exact build, by version number or Modrinth version ID': 163,
   'Latest release (recommended)': 164,
@@ -302,6 +302,10 @@ const dict = {
   'Staged world': 575,
   'The modpack request took too long. Download the .mrpack and upload it instead.': 576,
   'Stop Minecraft before deleting a world.': 577,
+  'Modrinth has no ${loader} build for Minecraft ${version} of: ${mods}. The server would not start with them. Remove them or choose another Minecraft version.': 578,
+  'Not mods on Modrinth: ${mods}. Enter each name exactly as it appears in its Modrinth address, and add a modpack with the Modrinth Modpack option instead.': 579,
+  '${slug} is listed more than once in Mods. Remove the extra row.': 580,
+  '${first} and ${second} are the same mod on Modrinth. Remove one of the rows.': 581,
 } as const
 
 /**

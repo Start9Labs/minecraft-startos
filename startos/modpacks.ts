@@ -368,7 +368,7 @@ const modrinthVersion = z.object({
   files: z.array(z.object({ url: httpsUrl, primary: z.boolean() })).min(1),
 })
 
-const modrinthJson = async (
+export const modrinthJson = async (
   path: string,
   signal: AbortSignal,
 ): Promise<unknown | null> => {

@@ -9,8 +9,14 @@ import {
   type WorldSettings,
 } from '../fileModels/store.json'
 import { i18n } from '../i18n'
-import { engineChangeError, enginePackPath, sameLineage } from '../engines'
+import {
+  engineChangeError,
+  enginePackPath,
+  loaderName,
+  sameLineage,
+} from '../engines'
 import { supportedMinecraftVersions } from '../minecraftVersions'
+import { unavailableMods } from '../modrinthMods'
 import {
   maximumUploadBytes,
   pinnedPackUrl,
@@ -58,9 +64,9 @@ const modVersionField = Value.union({
   }),
 })
 
+// The list is newest first; each loader opens on its own newest stable release.
 const minecraftVersionField = (versions: string[] | null) => {
   const versionName = i18n('Version')
-  const hasDefaultRelease = versions?.includes(moddedDefaultVersion)
   const manual = InputSpec.of({
     version: Value.text({
       name: versionName,
@@ -76,7 +82,7 @@ const minecraftVersionField = (versions: string[] | null) => {
       spec: InputSpec.of({
         version: Value.select({
           name: versionName,
-          default: hasDefaultRelease ? moddedDefaultVersion : versions[0],
+          default: versions[0],
           values: Object.fromEntries(versions.map((v) => [v, v])),
         }),
       }),
@@ -89,7 +95,7 @@ const minecraftVersionField = (versions: string[] | null) => {
     description: i18n(
       'Minecraft version for the modded server. It must be supported by the loader and the mods. The server runs on the Java this version needs. Every client must run this version.',
     ),
-    default: hasDefaultRelease ? 'listed' : 'manual',
+    default: versions?.length ? 'listed' : 'manual',
     variants: Variants.of(variants),
   })
 }
@@ -129,17 +135,18 @@ const moddedSpec = (loader: StandaloneModLoader, versions: string[] | null) =>
             slug: Value.text({
               name: i18n('Modrinth Project Slug'),
               description: i18n(
-                "The part of the mod's Modrinth address after /mod/, or its project ID.",
+                "The part of the mod's Modrinth address after /mod/, or its project ID. A row left empty is ignored.",
               ),
-              required: true,
+              required: false,
               default: null,
               placeholder: 'lithium',
               masked: false,
             }),
             version: modVersionField,
           }),
+          // Duplicates are checked on save: the form would count two
+          // empty rows as duplicates.
           displayAs: '{{slug}}',
-          uniqueBy: 'slug',
         },
       ),
     ),
@@ -263,12 +270,14 @@ const fromModVersion = (
   version:
     | { selection: 'pinned'; value: { version: string } }
     | { selection: 'release' | 'beta' | 'alpha'; value: {} },
-): ModEntry =>
-  version.selection === 'pinned'
-    ? { slug, version: version.value.version }
-    : version.selection === 'release'
-      ? { slug }
-      : { slug, version: version.selection }
+): ModEntry => {
+  if (version.selection === 'release') return { slug }
+  if (version.selection !== 'pinned')
+    return { slug, version: version.selection }
+  // The installer reads a blank pin as a version named "", which no build has.
+  const pin = version.value.version.trim()
+  return pin ? { slug, version: pin } : { slug }
+}
 
 /** The form values that re-open an engine unchanged. */
 export const engineToInput = (engine: Engine) => {
@@ -333,6 +342,13 @@ const resolvePack = async (
   return resolveRemotePack(ref)
 }
 
+const duplicateModError = (slug: string) =>
+  new Error(
+    i18n('${slug} is listed more than once in Mods. Remove the extra row.', {
+      slug,
+    }),
+  )
+
 const engineFromInput = async (
   choice: EngineChoice,
   keep: Engine | null,
@@ -353,11 +369,64 @@ const engineFromInput = async (
     )
     return { ...pack, loader: 'modpack', excludeFiles, forceResync }
   }
+  const loader = choice.selection
+  const minecraftVersion = choice.value.minecraftVersion.value.version.trim()
+  // An extra row left empty should not block the save.
+  const mods = choice.value.mods.flatMap((mod) => {
+    const slug = mod.slug?.trim()
+    return slug ? [fromModVersion(slug, mod.version)] : []
+  })
+  const seen = new Set<string>()
+  for (const { slug } of mods) {
+    const key = slug.toLowerCase()
+    if (seen.has(key)) throw duplicateModError(slug)
+    seen.add(key)
+  }
   return {
-    loader: choice.selection,
-    minecraftVersion: choice.value.minecraftVersion.value.version.trim(),
+    loader,
+    minecraftVersion,
     build: choice.value.loaderVersion?.trim() || undefined,
-    mods: choice.value.mods.map((mod) => fromModVersion(mod.slug, mod.version)),
+    mods,
+  }
+}
+
+type ModdedEngine = Extract<Engine, { loader: 'neoforge' | 'fabric' }>
+
+// The image's installer exits on a mod it can't resolve, every start.
+const refuseUnavailableMods = async (engine: ModdedEngine) => {
+  const result = await unavailableMods(
+    engine.mods,
+    engine.loader,
+    engine.minecraftVersion,
+  )
+  if (result?.notMods.length) {
+    throw new Error(
+      i18n(
+        'Not mods on Modrinth: ${mods}. Enter each name exactly as it appears in its Modrinth address, and add a modpack with the Modrinth Modpack option instead.',
+        { mods: result.notMods.join(', ') },
+      ),
+    )
+  }
+  if (result?.sameProject) {
+    const [first, second] = result.sameProject
+    throw new Error(
+      i18n(
+        '${first} and ${second} are the same mod on Modrinth. Remove one of the rows.',
+        { first, second },
+      ),
+    )
+  }
+  if (result?.noBuild.length) {
+    throw new Error(
+      i18n(
+        'Modrinth has no ${loader} build for Minecraft ${version} of: ${mods}. The server would not start with them. Remove them or choose another Minecraft version.',
+        {
+          loader: loaderName(engine.loader),
+          version: engine.minecraftVersion,
+          mods: result.noBuild.join(', '),
+        },
+      ),
+    )
   }
 }
 
@@ -369,6 +438,18 @@ export const saveWorldEngine = async (
   { engine: previous, seed }: WorldSettings,
 ) => {
   const engine = await engineFromInput(choice, previous)
+  if (engine.loader === 'neoforge' || engine.loader === 'fabric') {
+    // Engine rules first, so their errors win; the lookup stays outside the
+    // layout lock, which re-checks the rules below.
+    const ruleError = await engineChangeError(
+      world,
+      previous,
+      engine,
+      await worldExists(world),
+    )
+    if (ruleError) throw new Error(ruleError)
+    await refuseUnavailableMods(engine)
+  }
   const previousFile = enginePackPath(previous)
   const nextFile = enginePackPath(engine)
   await changeWorldLayout(async () => {

@@ -26,8 +26,9 @@ export type JavaVersion = z.infer<typeof javaVersionSchema>
 export const vanillaVersion = '26.4'
 export const bundledJavaVersion: JavaVersion = 'java25'
 
-// The engine form's default Minecraft version for NeoForge and Fabric. Both
-// must have a stable build for it (see UPDATING.md).
+// The engine form's fallback Minecraft version for NeoForge and Fabric, used
+// when a loader's release list can't be fetched. Both must have a stable build
+// for it (see UPDATING.md).
 export const moddedDefaultVersion = '26.3'
 
 // A mod is a Modrinth project slug plus an optional version — a version
