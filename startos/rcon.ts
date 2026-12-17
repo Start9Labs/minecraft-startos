@@ -224,16 +224,11 @@ export const connectToRcon = async (
     }
   }
 
+  // RCON credentials must stay within this service's network namespace.
   const hostCandidates = ['127.0.0.1']
-  const [containerIp, osIp] = await Promise.all([
-    effects.getContainerIp({}).catch(() => null),
-    effects.getOsIp().catch(() => null),
-  ])
-
-  for (const maybeHost of [containerIp, osIp]) {
-    if (maybeHost && !hostCandidates.includes(maybeHost)) {
-      hostCandidates.push(maybeHost)
-    }
+  const containerIp = await effects.getContainerIp({}).catch(() => null)
+  if (containerIp && containerIp !== '127.0.0.1') {
+    hostCandidates.push(containerIp)
   }
 
   let lastError = 'Unknown connection error'
