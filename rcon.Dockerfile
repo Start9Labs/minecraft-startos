@@ -1,6 +1,6 @@
 FROM itzg/rcon@sha256:c9521f333bf9eaedf2db0acd750e67be88eaaa9c5e9026385bd875dc18a49110 AS rcon
 
-FROM node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+FROM node:26.15.1-bookworm-slim@sha256:7aca44a7e957ff8170d0ea1fcfdc4c5828cd31927abd829007d4e5b668ad207e
 COPY --from=rcon /opt/rcon-web-admin-0.14.1 /opt/rcon-web-admin-0.14.1
 RUN ln -s /opt/rcon-web-admin-0.14.1 /opt/rcon-web-admin
 WORKDIR /opt/rcon-web-admin

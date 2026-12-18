@@ -23,7 +23,7 @@ export type JavaVersion = z.infer<typeof javaVersionSchema>
 
 // The Minecraft release vanilla runs, and the Java the server image bundles
 // for it. Bump both with the image (see UPDATING.md).
-export const vanillaVersion = '26.4'
+export const vanillaVersion = '26.4.1'
 export const bundledJavaVersion: JavaVersion = 'java25'
 
 // The engine form's fallback Minecraft version for NeoForge and Fabric, used
