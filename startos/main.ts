@@ -43,6 +43,14 @@ const modpackHealthGracePeriod = 900_000
 // Leaves time for the RCON retry window and the runner's STOP_DURATION.
 const minecraftSigtermTimeout = 180_000
 
+// Minecraft binds RCON to the game's address, which must be every interface.
+const rconFirewallScript = `
+for t in iptables ip6tables; do
+  set -- INPUT ! -i lo -p tcp --dport ${rconPort} -j DROP
+  $t -w -C "$@" 2>/dev/null || $t -w -A "$@" || exit 1
+done
+`
+
 const proxyConfig = ({
   proxyPort,
   upstreamPort,
@@ -275,6 +283,11 @@ const minecraftDaemons = async (effects: T.Effects) => {
           }
         : null,
     )
+    .addOneshot('rcon-firewall', {
+      subcontainer: minecraftSub,
+      exec: { command: ['sh', '-c', rconFirewallScript], user: 'root' },
+      requires: [],
+    })
     .addDaemon(minecraftDaemonId, {
       daemon: minecraftDaemon,
       ready: {
@@ -296,7 +309,7 @@ const minecraftDaemons = async (effects: T.Effects) => {
             : startup.unavailable()
         },
       },
-      requires: jre ? ['ensure-jre'] : [],
+      requires: jre ? ['ensure-jre', 'rcon-firewall'] : ['rcon-firewall'],
     })
     .addDaemon('rcon-admin', {
       subcontainer: sdk.SubContainer.of(
