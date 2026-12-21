@@ -1,6 +1,8 @@
+import type { T } from '@start9labs/start-sdk'
 import { i18n } from '../../i18n'
 import { connectToRcon } from '../../rcon'
 import { sdk } from '../../sdk'
+import { PlayerWatch } from '../../serverStatus'
 import { actionRow } from '../../utils'
 
 const parseInteger = (value: string | null): number | null => {
@@ -11,37 +13,19 @@ const parseInteger = (value: string | null): number | null => {
   return Number.isNaN(parsed) ? null : parsed
 }
 
-const parsePlayersInfo = (value: string | null) => {
-  if (!value) {
-    return {
-      online: null as number | null,
-      max: null as number | null,
-      players: [] as string[],
-    }
-  }
-
-  const match = value.match(
-    /There are (\d+) of a max of (\d+) players online:?\s*(.*)$/i,
+/**
+ * Reads a reply about the day's timeline, as Minecraft 26.3 and 26.4 give it:
+ * "Timeline minecraft:day is at 1000 tick(s)" for the tick within the day, or
+ * "Timeline minecraft:day has passed 2 repetition(s)" for the number of days.
+ */
+const parseDayTimeline = (
+  reply: string | null,
+  verb: 'is at' | 'has passed',
+): number | null => {
+  const match = reply?.match(
+    /^Timeline minecraft:day (is at|has passed) (\d+) /,
   )
-
-  if (!match) {
-    return {
-      online: null as number | null,
-      max: null as number | null,
-      players: [] as string[],
-    }
-  }
-
-  const playersRaw = match[3]?.trim() ?? ''
-  const players = playersRaw
-    ? playersRaw.split(/\s*,\s*/).filter((player) => player.length > 0)
-    : []
-
-  return {
-    online: Number.parseInt(match[1], 10),
-    max: Number.parseInt(match[2], 10),
-    players,
-  }
+  return match?.[1] === verb ? Number.parseInt(match[2], 10) : null
 }
 
 const normalizeDaytimeTicks = (ticks: number): number =>
@@ -92,6 +76,25 @@ const describeMoonPhase = (worldDay: number | null): string => {
   return phases[phase]
 }
 
+/** A row with one name per line and a copy button, or `empty` when there are none. */
+const nameRows = (
+  name: string,
+  names: string[],
+  empty: string,
+): T.ActionResultMember =>
+  names.length
+    ? {
+        type: 'multiline',
+        name,
+        description: null,
+        value: names.join('\n'),
+        copyable: true,
+        qr: false,
+        masked: false,
+        filename: null,
+      }
+    : actionRow(name, empty)
+
 export const getLiveServerStats = sdk.Action.withoutInput(
   'get-live-server-stats',
   async () => ({
@@ -117,34 +120,52 @@ export const getLiveServerStats = sdk.Action.withoutInput(
 
     const connection = rcon.connection
     const unavailableStats: string[] = []
-    const runCommand = async (label: string, command: string) => {
-      try {
-        return await connection.command(command)
-      } catch {
-        unavailableStats.push(label)
-        return null
-      }
+    const runCommand = (command: string) =>
+      connection.command(command).catch(() => null)
+    // Names a stat whose query got no reply, or a reply without the value.
+    const read = <T>(label: string, value: T | null): T | null => {
+      if (value === null) unavailableStats.push(label)
+      return value
     }
 
     try {
-      const playersOutput = await runCommand(i18n('player list'), 'list')
-      const dayOutput = await runCommand(i18n('world day'), 'time query day')
-      const daytimeOutput = await runCommand(
-        i18n('time of day'),
-        'time query daytime',
-      )
-      const gameTimeOutput = await runCommand(
+      const reading = await PlayerWatch.current
+        ?.read(connection)
+        .catch(() => null)
+      const players = read(i18n('player list'), reading?.players ?? null)
+      const dayOutput = await runCommand('time query day')
+      let worldDayFromDay: number | null
+      let daytimeFromQuery: number | null
+      if (dayOutput?.startsWith('Timeline ')) {
+        // Minecraft 26.3 and 26.4 answer `time query day` with the tick within
+        // the day, count days with `time query day repetition`, and have no
+        // `time query daytime`.
+        daytimeFromQuery = read(
+          i18n('time of day'),
+          parseDayTimeline(dayOutput, 'is at'),
+        )
+        worldDayFromDay = read(
+          i18n('world day'),
+          parseDayTimeline(
+            await runCommand('time query day repetition'),
+            'has passed',
+          ),
+        )
+      } else {
+        worldDayFromDay = read(i18n('world day'), parseInteger(dayOutput))
+        daytimeFromQuery = read(
+          i18n('time of day'),
+          parseInteger(await runCommand('time query daytime')),
+        )
+      }
+      const gameTime = read(
         i18n('game time'),
-        'time query gametime',
+        parseInteger(await runCommand('time query gametime')),
       )
 
-      const players = parsePlayersInfo(playersOutput)
-      const worldDayFromDay = parseInteger(dayOutput)
-      const gameTime = parseInteger(gameTimeOutput)
       const worldDay =
         worldDayFromDay ??
         (gameTime !== null ? Math.floor(gameTime / 24_000) : null)
-      const daytimeFromQuery = parseInteger(daytimeOutput)
       const daytimeTicks =
         daytimeFromQuery ??
         (gameTime !== null ? normalizeDaytimeTicks(gameTime) : null)
@@ -155,24 +176,28 @@ export const getLiveServerStats = sdk.Action.withoutInput(
         title: i18n('Live Server Stats'),
         message:
           unavailableStats.length > 0
-            ? `Some stats were unavailable: ${unavailableStats.join(', ')}.`
+            ? i18n('Some stats were unavailable: ${stats}.', {
+                stats: unavailableStats.join(', '),
+              })
             : i18n('Live data fetched via RCON.'),
         result: {
           type: 'group',
           value: [
             actionRow(
               i18n('Players Online'),
-              players.online !== null && players.max !== null
+              players
                 ? `${players.online}/${players.max}`
                 : i18n('Unavailable'),
             ),
-            actionRow(
+            nameRows(
               i18n('Connected Players'),
-              players.online === 0
-                ? i18n('None')
-                : players.players.length > 0
-                  ? players.players.join(', ')
-                  : i18n('Unavailable'),
+              players?.names ?? [],
+              players?.online === 0 ? i18n('None') : i18n('Unavailable'),
+            ),
+            nameRows(
+              i18n('Recently Left'),
+              reading?.leavers ?? [],
+              players ? i18n('None') : i18n('Unavailable'),
             ),
             actionRow(i18n('Time of Day'), describeTimeOfDay(daytimeTicks)),
             actionRow(

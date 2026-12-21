@@ -33,6 +33,8 @@ To check which Minecraft and loader builds your players need, look at the **Mine
 
 While the server is starting, the same check shows how far it has got, such as `Loading 37 mods` or `Preparing spawn area (51%)`.
 
+The **Players** health check shows who is online, for example `2 of 20 online: Alex, Sam`. It updates about every 30 seconds and shows up to ten names; run **Get Live Server Stats** for the full list. It also names the players it saw leave in the last 24 hours, most recent first, for example `Left: Sam 2m ago, Alex 12m ago`, or `Last seen: Sam 2m ago, Alex 12m ago` when nobody is online. It shows five and counts the rest; **Get Live Server Stats** lists them all. A visit that starts and ends between two updates goes unseen. The player who left last stays on show after 24 hours, along with anyone who left between the same two updates, so you can see roughly when someone was last on. Any restart of the service clears these names, including the automatic restart after an action such as **Configure Server**. If it says the server is not answering commands, look at the service logs, and restart the service if the message does not clear.
+
 ### RCON Web Admin interface
 
 The **Web Admin** interface is the RCON-backed server console. Once logged in, you can issue any Minecraft server command (`op <player>`, `say`, `weather`, `gamerule`, etc.) and tail the live log. RCON traffic stays inside the package — only the proxied web UI is exposed.
@@ -73,7 +75,7 @@ Turn **Online Mode** off under **Configure Server** to let clients join without 
 
 ### Live stats
 
-- **Get Live Server Stats** — query the running server over RCON for connected players, in-game time of day and Minecraft clock, world day, and moon phase.
+- **Get Live Server Stats** — query the running server over RCON for connected players, in-game time of day and Minecraft clock, world day, and moon phase. It also lists the players who left recently and how long ago.
 
 ## Limitations
 
