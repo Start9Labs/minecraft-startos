@@ -27,14 +27,13 @@ const encodePacket = (requestId: number, type: number, payload: string) => {
   return buffer
 }
 
-// Minecraft keeps one reply buffer for all RCON connections, so commands that
-// overlap can get each other's replies. This module sends one at a time.
-let lastCommand: Promise<unknown> = Promise.resolve()
-// A command whose caller stopped waiting still runs on the server, even once
-// its connection is closed. The next one is held back until the reply comes or
-// the server hangs up, and at most this long in case a reply is lost.
-let lastReply: Promise<unknown> = Promise.resolve()
+// Minecraft shares the reply buffer across RCON connections.
+let commandTail = Promise.resolve()
+let repliesReceived = 0
 const lateReplyLimitMs = 5 * 60_000
+
+/** Queue admission expired while the server was answering other commands. */
+export class RconQueueBusyError extends Error {}
 
 const withTimeout = <T>(promise: Promise<T>, timeoutMs: number): Promise<T> => {
   let timer: NodeJS.Timeout | undefined
@@ -180,10 +179,10 @@ export class RconConnection {
     requestId: number,
     timeoutMs: number,
   ): Promise<RconPacket> {
-    const deadline = Date.now() + timeoutMs
+    const deadline = performance.now() + timeoutMs
 
     while (true) {
-      const remaining = deadline - Date.now()
+      const remaining = deadline - performance.now()
       if (remaining <= 0) {
         throw new Error('Timed out waiting for matching RCON response')
       }
@@ -204,20 +203,44 @@ export class RconConnection {
     }
   }
 
+  /** Queueing and the first reply have separate deadlines. */
   command(command: string, timeoutMs = 3_000): Promise<string> {
-    const reply = lastCommand.then(() => this.exchange(command, timeoutMs))
-    lastCommand = reply.catch(() => {})
-    return reply
+    const repliesAtEnqueue = repliesReceived
+    const deadline = performance.now() + timeoutMs
+    return new Promise<string>((resolve, reject) => {
+      let expired = false
+      const expire = () => {
+        expired = true
+        reject(
+          repliesReceived === repliesAtEnqueue
+            ? new Error('Timed out waiting for an earlier RCON reply')
+            : new RconQueueBusyError('Timed out waiting for the RCON queue'),
+        )
+      }
+      const timer = setTimeout(expire, timeoutMs)
+      commandTail = commandTail.then(async () => {
+        clearTimeout(timer)
+        if (expired) return
+        if (performance.now() >= deadline) return expire()
+        await this.exchange(command, timeoutMs).then(resolve, reject)
+        // A caller timeout does not release the sent command's place.
+        await this.owedReply
+      })
+    })
   }
 
   private async exchange(command: string, timeoutMs: number): Promise<string> {
-    await withTimeout(lastReply, timeoutMs)
     if (this.closed) throw new Error('RCON connection is closed')
     const requestId = this.nextRequestId++
     this.sendPacket(requestId, commandPacketType, command)
 
-    const reply = this.waitForRequestId(requestId, lateReplyLimitMs)
-    this.owedReply = lastReply = reply.catch(() => {})
+    const reply = this.waitForRequestId(requestId, lateReplyLimitMs).then(
+      (packet) => {
+        repliesReceived++
+        return packet
+      },
+    )
+    this.owedReply = reply.catch(() => {})
     const firstPacket = await withTimeout(reply, timeoutMs)
     if (firstPacket.requestId === -1) {
       throw new Error(`RCON command failed: ${command}`)
@@ -226,9 +249,9 @@ export class RconConnection {
     // The server splits a long reply into packets at a fixed size, mid-word.
     let response = firstPacket.payload
 
-    const drainDeadline = Date.now() + 150
+    const drainDeadline = performance.now() + 150
     while (true) {
-      const remaining = drainDeadline - Date.now()
+      const remaining = drainDeadline - performance.now()
       if (remaining <= 0) break
 
       try {

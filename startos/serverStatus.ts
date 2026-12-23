@@ -7,7 +7,7 @@ import {
   type StandaloneModLoader,
 } from './fileModels/store.json'
 import { i18n } from './i18n'
-import { connectToRcon, type RconConnection } from './rcon'
+import { connectToRcon, RconQueueBusyError, type RconConnection } from './rcon'
 import { sdk } from './sdk'
 import { instanceSubpath } from './worlds'
 import { gamePort, rconPort } from './utils'
@@ -290,11 +290,16 @@ export class PlayerWatch {
     signal: AbortSignal,
   ): Promise<healthFns.HealthCheckResult> => {
     const session = this.sessionFor(signal)
+    const retrying = () => ({
+      result: 'loading' as const,
+      message: i18n('Player list unavailable, retrying…'),
+    })
     let answered = false
     let problem: string
     try {
       const connection = await this.connect(session)
       const { reply, players, leavers } = await this.read(connection, signal)
+      signal.throwIfAborted()
       if (players) {
         session.misses = 0
         return { result: 'success', message: describePlayers(players, leavers) }
@@ -302,15 +307,15 @@ export class PlayerWatch {
       answered = true
       problem = `unexpected reply "${reply.slice(0, 200)}"`
     } catch (error) {
+      if (signal.aborted) return retrying()
+      if (error instanceof RconQueueBusyError) {
+        session.misses = 0
+        return retrying()
+      }
       problem = String(error)
     }
 
-    if (signal.aborted || ++session.misses < missesBeforeFailure) {
-      return {
-        result: 'loading',
-        message: i18n('Player list unavailable, retrying…'),
-      }
-    }
+    if (++session.misses < missesBeforeFailure) return retrying()
     if (session.misses === missesBeforeFailure) {
       console.error('Could not read the player list:', problem)
     }
