@@ -99,9 +99,9 @@ Two models, read two different ways — and the difference is deliberate.
 
 **The store is read reactively; `server.properties` is read once at start**, and the actions that change only that file call for a restart themselves.
 
-Three properties are **pinned rather than merely defaulted**: RCON being enabled, the RCON port, and the server port. They are `z.literal(...).catch(...)`, so an edited value is **repaired on read** — the package's control plane and its health check both depend on them.
+Three properties are **pinned rather than merely defaulted**: RCON being enabled, the RCON port, and the server port. They are `z.literal(...).catch(...)`, so an edited value is **repaired on read** — the package's control plane and its health checks depend on them.
 
-The RCON password is generated once at install and lives in the same file. It is the credential the console and every RCON-driven action authenticate with; it is never shown to the user and never needs to be.
+The RCON password is generated once at install and lives in the same file. It is the credential the console, the `players` health check and every RCON-driven action authenticate with; it is never shown to the user and never needs to be.
 
 `server.properties` also holds everything the **Configure Server** action edits — game mode, difficulty, distances, PvP, whitelist enforcement, MOTD — with each field validated and range-checked on read, so a hand-edited nonsense value falls back to its default rather than failing the start.
 
@@ -124,7 +124,7 @@ Two interfaces, of very different kinds.
 
 **The game port is bound raw** — no TLS, no proxy, and the external port is requested to match the internal one, because a Minecraft client dials the standard port unless the player types otherwise.
 
-**RCON is never exported.** The port exists inside the service's network namespace, where the console and the package's own code reach it over loopback. Minecraft binds RCON to every interface, so the `rcon-firewall` oneshot drops connections to it from outside the service before the server starts.
+**RCON is never exported.** The port exists inside the service's network namespace, where the console and the package's own code reach it over loopback; the package's TypeScript code also tries the container's own address if loopback fails. Minecraft binds RCON to every interface, so the `rcon-firewall` oneshot drops connections to it from outside the service before the server starts.
 
 Authentication is rcon-web-admin's own login form, not a gate added by StartOS — and since the console holds the RCON password, reaching it is full operator control of the server. **The address deliberately carries no `admin@` prefix**: folding the username into the URL is what the SDK would do by default, and Chromium-based browsers strip or refuse userinfo in a top-level navigation, which would break the launch link. The username is always `admin`, typed into the form.
 
@@ -134,13 +134,13 @@ Install seeds both files with defaults, gives the default world a Vanilla engine
 
 **The service cannot start until that password is set**, which is what keeps the console from ever coming up with an empty credential in front of an RCON socket.
 
-The first start then generates the world. Ordering is explicit: `ensure-jre` runs first when a Java has to be downloaded, the server comes up after it, the console waits for the server, and nginx waits for the console. **A modded first start is much slower** — it installs the loader and downloads every mod before the port opens — so it carries a far longer grace period than vanilla.
+The first start then generates the world. Ordering is explicit: the server waits for `rcon-firewall`, and for `ensure-jre` when the world needs a Java other than the bundled one; the console and the `players` check wait for the server, and nginx waits for the console. **A modded first start is much slower** — it installs the loader and downloads every mod before the port opens — so it carries a far longer grace period than vanilla.
 
 **Installing this package accepts Mojang's EULA on your behalf**; the server will not run otherwise.
 
 ## Actions
 
-Ten actions, in three groups.
+Eleven actions, in three groups.
 
 ### Setup
 
@@ -219,7 +219,9 @@ Reports gameplay settings and the console username. The Minecraft Server row rep
 
 #### Get Live Server Stats
 
-Queries the running server over RCON for who is online and the in-game time. Individual queries that fail are reported as unavailable rather than failing the whole action.
+Queries the running server over RCON for who is online, one name per line, and the in-game time. **Recently Left** lists every player the `players` health check remembers as gone, one per line with how long ago; the check's own message stops at five. The action and the check read the player list through the same code, which records each reply that names every player online, so **Recently Left** never names a player that **Connected Players** shows; the check's own message catches up at its next successful poll, usually within about 30 s. Like the check, the action allows 10 s for the player query to reach the front of the RCON queue and another 10 s for the server to answer.
+
+The time rows come from `time query`, whose replies depend on the Minecraft version. Newer versions answer `time query day` with the tick within the day, in a reply that starts with `Timeline`, and `time query day repetition` with the number of days. Older ones answer `time query day` with the number of days, and `time query daytime` with the tick. When the action cannot read the day or the time of day, those rows show an estimate from the game time, or `Unavailable` if that is missing too; when it cannot read the player list, the player rows show `Unavailable`. Its message names each stat it could not read, and the other rows still show. A reply that gives the number of players without their names is not one of those: Connected Players then shows `Unavailable` and the message does not mention it.
 
 ## Tasks
 
@@ -232,15 +234,16 @@ Queries the running server over RCON for who is online and the in-game time. Ind
 
 ## Health Checks
 
-Three checks, one per daemon.
+Four checks: one per daemon, and one for who is online.
 
 | Check              | Displayed as           | Method                                  | Grace                          |
 | ------------------ | ---------------------- | --------------------------------------- | ------------------------------ |
 | `minecraft-server` | "Minecraft Server"     | Game port listening, **then** RCON port | 30s; 300s modded; 900s modpack |
+| `players`          | "Players"              | The server's reply to `list uuids`      | —                              |
 | `rcon-admin`       | "RCON Web Admin"       | The console's port is listening         | —                              |
 | `rcon-proxy`       | "RCON Web Admin Proxy" | The proxy's port is listening           | —                              |
 
-**The server's check is two-stage on purpose.** The game port opens before RCON does, and everything this package does administratively goes over RCON — so the check reports "waiting for RCON" in the window where players could connect but the console and the world actions could not.
+**The server's check is two-stage on purpose.** The game port opens before RCON does, so the check reports "waiting for RCON" in the window where players could connect but the console, Manage Whitelist and Get Live Server Stats could not.
 
 **When it passes, its message names the loader, Minecraft version, loader build and Java.** For NeoForge and Fabric, it also says whether the build is pinned or floating. `startos/serverStatus.ts` reads the active loader's installer manifest; for modpacks, it uses `TYPE` from `.install-modrinth.env` to identify that loader. It omits missing installed versions instead of reporting the requested values as installed. The mod count is the number of projects configured at launch, not a count of installed jars.
 
@@ -248,9 +251,19 @@ Three checks, one per daemon.
 
 The modded grace period is ten times the vanilla one because a modded first start downloads a loader and a mod set before it listens at all. A modpack's is longer again: a first install also downloads and verifies every jar in the pack, and a large pack over a home connection outruns the modded allowance.
 
-**The `ensure-jre` oneshot has no check of its own.** While a Java is downloading, "Minecraft Server" reports _waiting_. If the update fails, the service logs the failure and starts on the cached runtime if one is available. Without a cache, the oneshot retries and the server waits for the selected Java.
+**`players` sends `list uuids` about every 30 s.** The reply names each player's account; plain `list` gives display names, which a team or a mod can change while a player is online. The check learns who left by comparing each reply with the one before. The time beside a name counts from the last reply that still named that player, not from the moment they left. The record is in memory and holds at most 1,000 names (`PlayerWatch` in `startos/serverStatus.ts`). For a visit the check missed or has forgotten, read the service log: the server logs each login as `<name> joined the game`.
 
-**The checks do not monitor log or world health.** Look in the service logs for lag, corrupt regions, and save errors even when all three checks pass. A crash that ends the process fails the Minecraft Server check.
+**`players` waits for the Minecraft Server check.** Until that check passes, on every start and whenever it stops passing, StartOS shows `players` as waiting with the text `Minecraft Server`, the check it waits for. A slow start therefore shows in that check, not in this one.
+
+**A `players` failure (`The server is not answering commands`) means three polls in a row read no player list, and the last got no answer to `list uuids`.** A poll that times out waiting for its turn while other commands get replies shows `Player list unavailable, retrying…` without counting toward failure. Retries are 5 s apart. A poll also gets no answer when its connection drops or is refused, or when the server refuses the RCON login. One cause is a server that has stopped processing commands while its process and both ports stay up, which the Minecraft Server check still reports as ready. The first two misses show `Player list unavailable, retrying…`, and the package writes nothing to the log for them. Read the service log for `Could not read the player list`, which says why the third poll in a row read no list, and for lag or a watchdog report around the same time. The check keeps polling, about every 30 s, and clears at the first poll that reads a player list; restart the service if it does not.
+
+**"The server does not report a readable player list"** means three polls in a row read no player list, and the last got a reply that this package cannot read as one. If the third miss was such a reply, the `Could not read the player list` line in the service log quotes up to 200 characters of it. Look for a mod that replaces `list` or rewords its reply; a mod's language file alone can do that.
+
+**The package's TypeScript code sends one RCON command at a time** (`startos/rcon.ts`): the `players` check and the actions share one queue. Minecraft keeps a single reply buffer for every RCON connection, and commands that overlap can get each other's replies. A sent command holds the queue even after its caller times out, until the late reply arrives, the server closes the connection, or five minutes have passed. A queued command that runs out of time waiting for its turn is never sent. Once sent, it gets its full reply timeout. The web console and the stop script's `rcon-cli stop` use connections of their own, so a command from either can still mix with one of the package's that is waiting for its reply. A player list followed by other text is normally read as a count without names. So is one that names more players than it counts. The `players` check holds one connection open, because the server logs two lines for each new one.
+
+**The `ensure-jre` oneshot has no check of its own.** While a Java is downloading, "Minecraft Server" reports _waiting_. If the update fails, the service logs the failure and starts on the cached runtime if one is available. Without a cache, the oneshot retries and the server waits for the selected Java. The `rcon-firewall` oneshot has no check either: if it fails, it runs again, and the server waits until it succeeds.
+
+**The checks do not monitor log or world health.** Look in the service logs for lag, corrupt regions, and save errors even when every check passes. A crash that ends the process fails the Minecraft Server check.
 
 **A stop during world loading waits for RCON.** The stock entrypoint handles setup and downloads before invoking `assets/graceful-start.sh` through `SERVER_RUNNER`. The script runs `mc-server-runner` in a separate session and intercepts SIGTERM. It retries `rcon-cli stop` until it gets a reply, with a 3 s timeout per attempt and a 2 s pause between attempts, then waits for the server to save and exit. After about 100 s without a reply it hands SIGTERM to the runner for a best-effort stop. The runner's 60 s `STOP_DURATION` starts only after its stop attempt returns; StartOS enforces the final 180 s limit.
 
@@ -258,9 +271,9 @@ The modded grace period is ten times the vanilla one because a modded first star
 
 The `main` volume is copied wholesale — `sdk.Backups.ofVolumes('main')` — which is every world's server folder, the package's files, the shared player lists, and the console's database. The player-list links are restored as links.
 
-**A running server is flushed first.** The pre-backup step connects over RCON and issues a save, so what gets copied is a consistent world rather than one mid-write. If the server is running and that flush cannot be performed, **the backup fails** rather than quietly capturing a torn save.
+**StartOS stops the service before every backup**, and starts it again afterwards if it was running. The stop saves the world: `assets/graceful-start.sh` sends `stop` over RCON and waits for the server to save and exit, so nothing writes to the world while it is copied. If the server is still running 180 s after StartOS tells it to stop, StartOS kills it and the backup still runs. A kill during a save can leave that save incomplete.
 
-A stopped server is backed up directly, with no flush needed.
+The pre-backup step in `startos/backups.ts` sends `save-all flush` only to a running server. StartOS has already stopped the service by then, so the step sends nothing.
 
 A restored instance comes back with the same worlds, console and RCON passwords, mod list, and modpack configuration. A modded server processes that stored configuration on the next start.
 
@@ -273,7 +286,7 @@ A restored instance comes back with the same worlds, console and RCON passwords,
 5. **The console has one account.** There is no per-user access to the admin interface, and it holds full RCON control.
 6. **Deleting a world requires stopping the service**, and cannot target the active world.
 7. **Individual mods come from Modrinth only**, by project slug. A whole pack can be uploaded as a `.mrpack`, which is the way to bring in a mod from anywhere else.
-8. **Backups of a running server depend on RCON**; a failed flush aborts the backup by design.
+8. **A backup disconnects every player.** StartOS stops the service for it, and starts it again afterwards if it was running.
 9. **`server.properties` is managed by the package.** The image's own environment-variable generation is disabled, so settings not exposed by an action must be edited in `start9/server.properties`; a world folder's copy is overwritten on start.
 10. **A cached Java may be out of date while an update is unavailable.** The server checks again on the next start; there is no action to refresh or remove a runtime.
 
@@ -289,6 +302,7 @@ architectures:
   - aarch64
 oneshots:
   - ensure-jre # when the engine's Java is not the bundled one; downloads it to start9/jre/<version>/
+  - rcon-firewall # every start; drops RCON connections from outside the service
 subcontainers:
   - minecraft-server-sub # PATH leads with the downloaded Java when the engine needs one
   - rcon-sub # rcon-web-admin from a digest-pinned itzg/rcon, on Node.js, plus two frontend patches
@@ -336,6 +350,7 @@ tasks:
   - { action: set-world-engine, severity: critical } # while the configured world has no engine
 health_checks:
   - minecraft-server # game then RCON; 30s vanilla / 300s NeoForge or Fabric / 900s modpack
+  - players # `list uuids` over RCON; after three polls in a row without a player list: failure if the last got no answer, disabled if its reply was unreadable
   - rcon-admin
   - rcon-proxy
 ```

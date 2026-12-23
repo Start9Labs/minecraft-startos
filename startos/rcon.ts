@@ -27,15 +27,47 @@ const encodePacket = (requestId: number, type: number, payload: string) => {
   return buffer
 }
 
+// Minecraft shares the reply buffer across RCON connections.
+let commandTail = Promise.resolve()
+let repliesReceived = 0
+const lateReplyLimitMs = 5 * 60_000
+
+/** Queue admission expired while the server was answering other commands. */
+export class RconQueueBusyError extends Error {}
+
+const withTimeout = <T>(promise: Promise<T>, timeoutMs: number): Promise<T> => {
+  let timer: NodeJS.Timeout | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error('Timed out waiting for RCON response')),
+      timeoutMs,
+    )
+  })
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
+}
+
 export class RconConnection {
   private readBuffer = Buffer.alloc(0)
   private nextRequestId = 2
+  private owedReply: Promise<unknown> = Promise.resolve()
+  private closing = false
 
   private constructor(
     private readonly socket: Socket,
     public readonly host: string,
     public readonly port: number,
-  ) {}
+  ) {
+    // Between commands nothing else listens: an unhandled socket error would
+    // crash the process, and a late reply would be lost partway through.
+    socket.on('error', () => {})
+    socket.on('data', (chunk) => {
+      this.readBuffer = Buffer.concat([this.readBuffer, chunk])
+    })
+  }
+
+  get closed() {
+    return this.closing || this.socket.destroyed
+  }
 
   static async connect(host: string, port: number, timeoutMs: number) {
     const socket = new Socket()
@@ -73,6 +105,7 @@ export class RconConnection {
     const frameSize = packetSize + 4
 
     if (packetSize < 10) {
+      this.close()
       throw new Error('Received malformed RCON packet')
     }
 
@@ -101,9 +134,8 @@ export class RconConnection {
         this.socket.off('close', onClose)
       }
 
-      const onData = (chunk: Buffer) => {
+      const onData = () => {
         try {
-          this.readBuffer = Buffer.concat([this.readBuffer, chunk])
           const packet = this.tryParsePacket()
           if (!packet) return
           cleanup()
@@ -136,7 +168,6 @@ export class RconConnection {
       this.socket.on('data', onData)
       this.socket.once('error', onError)
       this.socket.once('close', onClose)
-      onData(Buffer.alloc(0))
     })
   }
 
@@ -148,10 +179,10 @@ export class RconConnection {
     requestId: number,
     timeoutMs: number,
   ): Promise<RconPacket> {
-    const deadline = Date.now() + timeoutMs
+    const deadline = performance.now() + timeoutMs
 
     while (true) {
-      const remaining = deadline - Date.now()
+      const remaining = deadline - performance.now()
       if (remaining <= 0) {
         throw new Error('Timed out waiting for matching RCON response')
       }
@@ -172,39 +203,73 @@ export class RconConnection {
     }
   }
 
-  async command(command: string, timeoutMs = 3_000): Promise<string> {
+  /** Queueing and the first reply have separate deadlines. */
+  command(command: string, timeoutMs = 3_000): Promise<string> {
+    const repliesAtEnqueue = repliesReceived
+    const deadline = performance.now() + timeoutMs
+    return new Promise<string>((resolve, reject) => {
+      let expired = false
+      const expire = () => {
+        expired = true
+        reject(
+          repliesReceived === repliesAtEnqueue
+            ? new Error('Timed out waiting for an earlier RCON reply')
+            : new RconQueueBusyError('Timed out waiting for the RCON queue'),
+        )
+      }
+      const timer = setTimeout(expire, timeoutMs)
+      commandTail = commandTail.then(async () => {
+        clearTimeout(timer)
+        if (expired) return
+        if (performance.now() >= deadline) return expire()
+        await this.exchange(command, timeoutMs).then(resolve, reject)
+        // A caller timeout does not release the sent command's place.
+        await this.owedReply
+      })
+    })
+  }
+
+  private async exchange(command: string, timeoutMs: number): Promise<string> {
+    if (this.closed) throw new Error('RCON connection is closed')
     const requestId = this.nextRequestId++
     this.sendPacket(requestId, commandPacketType, command)
 
-    const firstPacket = await this.waitForRequestId(requestId, timeoutMs)
+    const reply = this.waitForRequestId(requestId, lateReplyLimitMs).then(
+      (packet) => {
+        repliesReceived++
+        return packet
+      },
+    )
+    this.owedReply = reply.catch(() => {})
+    const firstPacket = await withTimeout(reply, timeoutMs)
     if (firstPacket.requestId === -1) {
       throw new Error(`RCON command failed: ${command}`)
     }
 
-    const responses: string[] = []
-    const firstPayload = firstPacket.payload.trim()
-    if (firstPayload) responses.push(firstPayload)
+    // The server splits a long reply into packets at a fixed size, mid-word.
+    let response = firstPacket.payload
 
-    const drainDeadline = Date.now() + 150
+    const drainDeadline = performance.now() + 150
     while (true) {
-      const remaining = drainDeadline - Date.now()
+      const remaining = drainDeadline - performance.now()
       if (remaining <= 0) break
 
       try {
         const packet = await this.readPacket(remaining)
         if (packet.requestId !== requestId) continue
-        const payload = packet.payload.trim()
-        if (payload) responses.push(payload)
+        response += packet.payload
       } catch {
         break
       }
     }
 
-    return responses.join('\n').trim()
+    return response.trim()
   }
 
+  /** Closes the connection, once the server has sent any reply it still owes. */
   close() {
-    this.socket.destroy()
+    this.closing = true
+    void this.owedReply.then(() => this.socket.destroy())
   }
 }
 
@@ -233,11 +298,13 @@ export const connectToRcon = async (
 
   let lastError = 'Unknown connection error'
   for (const host of hostCandidates) {
+    let connection: RconConnection | undefined
     try {
-      const connection = await RconConnection.connect(host, rconPort, timeoutMs)
+      connection = await RconConnection.connect(host, rconPort, timeoutMs)
       await connection.authenticate(props['rcon.password'], timeoutMs)
       return { connection, error: null }
     } catch (error) {
+      connection?.close()
       lastError =
         error instanceof Error ? error.message : 'Unknown connection error'
     }

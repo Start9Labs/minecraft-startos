@@ -306,6 +306,19 @@ const dict = {
   'Not mods on Modrinth: ${mods}. Enter each name exactly as it appears in its Modrinth address, and add a modpack with the Modrinth Modpack option instead.': 579,
   '${slug} is listed more than once in Mods. Remove the extra row.': 580,
   '${first} and ${second} are the same mod on Modrinth. Remove one of the rows.': 581,
+  Players: 582,
+  '${online} of ${max} online: ${names}': 583,
+  '${online} of ${max} online': 584,
+  '${names} and ${count} more': 585,
+  'No players online': 586,
+  'No players online. Last seen: ${names}': 587,
+  'Player list unavailable, retrying…': 588,
+  'The server is not answering commands': 589,
+  'The server does not report a readable player list': 591,
+  '${online} of ${max} online: ${names}. Left: ${left}': 592,
+  '${name} ${age} ago': 593,
+  'Recently Left': 594,
+  'Some stats were unavailable: ${stats}.': 590,
 } as const
 
 /**

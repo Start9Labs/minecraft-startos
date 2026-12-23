@@ -15,6 +15,7 @@ import { StartupProgress } from './startupProgress'
 import {
   checkServerReady,
   describeServer,
+  PlayerWatch,
   readServerStatus,
 } from './serverStatus'
 import {
@@ -265,6 +266,7 @@ const minecraftDaemons = async (effects: T.Effects) => {
     sigtermTimeout: minecraftSigtermTimeout,
   })
   minecraftDaemon.onExit(() => startup.clearBoot())
+  const playerWatch = new PlayerWatch(effects)
 
   return sdk.Daemons.of(effects)
     .addOneshot('ensure-jre', () =>
@@ -310,6 +312,17 @@ const minecraftDaemons = async (effects: T.Effects) => {
         },
       },
       requires: jre ? ['ensure-jre', 'rcon-firewall'] : ['rcon-firewall'],
+    })
+    .addHealthCheck('players', {
+      ready: {
+        display: i18n('Players'),
+        trigger: sdk.trigger.statusTrigger(30_000, {
+          starting: 1_000,
+          loading: 5_000,
+        }),
+        fn: playerWatch.check,
+      },
+      requires: [minecraftDaemonId],
     })
     .addDaemon('rcon-admin', {
       subcontainer: sdk.SubContainer.of(
