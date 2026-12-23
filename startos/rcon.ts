@@ -28,7 +28,7 @@ const encodePacket = (requestId: number, type: number, payload: string) => {
 }
 
 // Minecraft keeps one reply buffer for all RCON connections, so commands that
-// overlap get each other's replies. This module sends one at a time.
+// overlap can get each other's replies. This module sends one at a time.
 let lastCommand: Promise<unknown> = Promise.resolve()
 // A command whose caller stopped waiting still runs on the server, even once
 // its connection is closed. The next one is held back until the reply comes or

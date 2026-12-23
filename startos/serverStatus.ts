@@ -192,7 +192,8 @@ const listEntry = /^(.+) \([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\)$/i
  * "2 of a max 20" (seen on 1.14.4) or "2/20" (seen on 1.12.2), then every
  * player as "name (UUID)". Another RCON client's command can add its own reply.
  * The names are left out unless every entry has that form, because the added
- * text would otherwise be read as part of a name.
+ * text would otherwise be read as part of a name. They are also left out when
+ * there are more of them than the count, because the reply contradicts itself.
  */
 export const parsePlayerList = (reply: string): PlayerList | null => {
   const match = reply.match(
@@ -202,11 +203,9 @@ export const parsePlayerList = (reply: string): PlayerList | null => {
   const list = match[3].trim()
   const entries = list ? list.split(', ') : []
   const names = entries.flatMap((entry) => listEntry.exec(entry)?.[1] ?? [])
-  return {
-    online: Number(match[1]),
-    max: Number(match[2]),
-    names: names.length === entries.length ? names : [],
-  }
+  const online = Number(match[1])
+  const readable = names.length === entries.length && names.length <= online
+  return { online, max: Number(match[2]), names: readable ? names : [] }
 }
 
 const maxNamesShown = 10
@@ -380,7 +379,7 @@ export class PlayerWatch {
       this.departed = [...gone, ...this.departed.filter(away)]
       this.present = { names, at: now }
     }
-    // A departure is forgotten after 24 hours. The most recent one is kept, so
+    // A departure is forgotten after 24 hours. The most recent are kept, so
     // that an idle server still shows when it was last used.
     const latest = this.departed[0]?.at
     this.departed = this.departed
