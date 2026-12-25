@@ -1,4 +1,4 @@
-import { z, FileHelper } from '@start9labs/start-sdk'
+import { z, FileHelper, utils, type T } from '@start9labs/start-sdk'
 import { sdk } from '../sdk'
 
 export const defaultInitialMemory = '1G'
@@ -117,7 +117,50 @@ export const worldSettings = (
     ? (store.worlds[world] ?? null)
     : null
 
-export const storeJson = FileHelper.json(
+// The parser's own message can quote the password. And because `onRead` parses,
+// `merge` fails on a damaged store, which `FileHelper.json` would rebuild
+// without its worlds.
+export const storeJson = FileHelper.string<StoreConfig, unknown>(
   { base: sdk.volumes.main, subpath: 'start9/store.json' },
   storeConfigSchema,
+  {
+    onRead: (text) => {
+      try {
+        return JSON.parse(text)
+      } catch {
+        throw new Error('store.json is not valid JSON')
+      }
+    },
+    onWrite: (store) => JSON.stringify(store, null, 2),
+  },
 )
+
+/**
+ * Like `storeJson.read(map).const()`, whose watch ends at the first text it
+ * cannot parse. Here, after a first good read, a damaged or missing store
+ * changes nothing.
+ */
+export async function watchStore<A>(
+  effects: T.Effects,
+  map: (store: StoreConfig) => A,
+): Promise<A | null> {
+  const value = await FileHelper.string(storeJson.path)
+    .read(
+      (text) => {
+        try {
+          return map(storeJson.validate(storeJson.readData(text)))
+        } catch (e) {
+          const error = e as Error
+          console.warn(error.message)
+          return error
+        }
+      },
+      (previous, next) =>
+        next === null ||
+        next instanceof Error ||
+        utils.deepEqual(previous, next),
+    )
+    .const(effects)
+  if (value instanceof Error) throw value
+  return value
+}

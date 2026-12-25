@@ -48,12 +48,12 @@ This package wraps `itzg/minecraft-server` (the canonical containerized Minecraf
 **`nginx`** — the `rcon-proxy` reverse-proxy image.
 
 - Canonical home: <https://hub.docker.com/_/nginx>
-- List recent `*-alpine` tags:
+- List the recent releases of the stable line (its second number is even) + their multi-arch digests:
   ```sh
-  curl -fsSL "https://hub.docker.com/v2/repositories/library/nginx/tags?page_size=50&ordering=last_updated" \
-    | jq -r '.results[].name' | grep -- '-alpine$'
+  curl -fsSL "https://hub.docker.com/v2/repositories/library/nginx/tags?page_size=100&ordering=last_updated&name=-alpine" \
+    | jq -r '.results[] | select(.name | test("^[0-9]+\\.[0-9]*[02468]\\.[0-9]+-alpine$")) | "\(.name)\t\(.digest)"'
   ```
-- Pinned in `startos/manifest/index.ts` at `images.rcon-proxy.source.dockerTag` (e.g. `nginx:1.30-alpine`; track the stable line, not mainline).
+- Pinned in `startos/manifest/index.ts` at `images.rcon-proxy.source.dockerTag` as `nginx:<release>-alpine@<digest>`. Use the complete digest, including its `sha256:` prefix.
 
 ## Applying the bump
 
@@ -63,8 +63,8 @@ This package wraps `itzg/minecraft-server` (the canonical containerized Minecraf
 2. In `startos/fileModels/store.json.ts`, update `vanillaVersion` to the new Mojang release. Confirm the release runs on the Java the chosen base tag bundles — vanilla has no other Java to fall back on.
 3. If the release rewords the RCON replies the package reads, update their parsers: `parsePlayerList` in `startos/serverStatus.ts` (`list uuids`), the `time query` parsers in `startos/actions/info/getLiveServerStats.ts`, and `parseWhitelist` in `startos/actions/setup/manageWhitelist.ts` (`whitelist list`).
 
-**`itzg/rcon`**: in `rcon.Dockerfile`, update the `FROM itzg/rcon@<digest>` line to the complete digest from the Docker Hub query, including its `sha256:` prefix. If the image's rcon-web-admin version changed, update the `COPY` and `ln` paths with it, and `rconWebAdminDbPath` in `startos/main.ts`; re-check the image's config (`docker buildx imagetools inspect itzg/rcon@<digest> --format '{{json .Image}}'`) against the `WORKDIR`, `ENV` and `ENTRYPOINT` the Dockerfile restates. Its `apply-patches.js` throws when a snippet no longer matches, which is deliberate — a silently unpatched rcon-web-admin has a `pushState` that takes the page down and a dropdown that renders empty. Re-derive the patch rather than dropping it.
+**`itzg/rcon`**: in `rcon.Dockerfile`, update the `FROM itzg/rcon@<digest>` line to the complete digest from the Docker Hub query, including its `sha256:` prefix. If the image's rcon-web-admin version changed, update the `COPY` and `ln` paths with it, and `rconWebAdminDbPath` in `startos/main.ts`; re-check the image's config (`docker buildx imagetools inspect itzg/rcon@<digest> --format '{{json .Image}}'`) against the `WORKDIR`, `ENV` and `ENTRYPOINT` the Dockerfile restates, and the console itself against the page labels and account behaviour that `instructions.md` and `README.md` describe. Its `apply-patches.js` throws when a snippet no longer matches, which is deliberate — a silently unpatched rcon-web-admin has a `pushState` that takes the page down and a dropdown that renders empty. Re-derive the patch rather than dropping it.
 
 **`node`**: in `rcon.Dockerfile`, update the `FROM node:<version>-bookworm-slim@<digest>` line, tag and digest together. The build pulls by digest, so a tag edited without its digest still ships the old Node. A major bump needs the console checked on it: rcon-web-admin 0.14.1 and its dependencies are old pure-JS code.
 
-**`nginx` (`rcon-proxy`)**: in `startos/manifest/index.ts`, update the `dockerTag` for the `rcon-proxy` image to the new `nginx:<tag>-alpine` value.
+**`nginx` (`rcon-proxy`)**: in `startos/manifest/index.ts`, update the `dockerTag` for the `rcon-proxy` image to the new `nginx:<release>-alpine@<digest>`, tag and digest together. The build pulls by digest, so a tag edited without its digest still ships the old nginx.

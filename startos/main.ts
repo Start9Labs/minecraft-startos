@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto'
-import { writeFile } from 'node:fs/promises'
 import type { T } from '@start9labs/start-sdk'
 import { serverProperties } from './fileModels/server.properties'
 import { engineBootError, engineJava, engineMinecraftVersion } from './engines'
 import {
   bundledJavaVersion,
   storeJson,
+  watchStore,
   worldSettings,
 } from './fileModels/store.json'
 import { i18n } from './i18n'
@@ -32,7 +32,7 @@ import {
   prepareInstance,
 } from './worlds'
 
-// Must match the rcon-web-admin version in the FROM line of rcon.Dockerfile.
+// Must match the rcon-web-admin version in rcon.Dockerfile.
 // The image installs to /opt/rcon-web-admin-<version>/, and we mount a
 // volume subpath onto its /db directory for persistence.
 const rconWebAdminDbPath = '/opt/rcon-web-admin-0.14.1/db'
@@ -102,15 +102,15 @@ server {
 const minecraftDaemons = async (effects: T.Effects) => {
   console.log('Starting Minecraft!')
 
-  const store = await storeJson
-    .read((config) => ({
+  // Read before it is watched: StartOS repeats a start that fails on a bad
+  // store, and each attempt would leave a watch behind.
+  const store =
+    (await storeJson.read().once()) &&
+    (await watchStore(effects, (config) => ({
       memory: config.memory,
-      webAdminUsername: config.webAdminUsername,
-      webAdminPassword: config.webAdminPassword,
       world: config.selectedWorld,
       settings: worldSettings(config, config.selectedWorld),
-    }))
-    .const(effects)
+    })))
   if (!store) throw new Error('no store.json')
   const { world, settings } = store
   const engine = settings?.engine
@@ -140,46 +140,9 @@ const minecraftDaemons = async (effects: T.Effects) => {
       'level-seed': settings?.seed ?? '',
     })
 
-  const rconProxySub = sdk.SubContainer.of(
-    effects,
-    { imageId: 'rcon-proxy' },
-    null,
-    'rcon-proxy-sub',
-  )
-
-  const rconProxyRootfs = await rconProxySub.rootfs
-  await writeFile(
-    `${rconProxyRootfs}/etc/nginx/conf.d/default.conf`,
-    proxyConfig({
-      proxyPort: webAdminProxyPort,
-      upstreamPort: webAdminPort,
-      websocketPort: webAdminWsPort,
-    }),
-  )
-
   const isModpack = engine.loader === 'modpack'
   const isModded = engine.loader !== 'vanilla'
   const javaVersion = engineJava(engine)
-
-  const minecraftSub = sdk.SubContainer.of(
-    effects,
-    { imageId: 'minecraft-server' },
-    sdk.Mounts.of()
-      .mountVolume({
-        volume: sdk.volumes.main,
-        subpath: instance,
-        mountpoint: '/data',
-        readonly: false,
-      })
-      .mountVolume({
-        volume: sdk.volumes.main,
-        subpath: 'start9',
-        mountpoint: '/data/start9',
-        readonly: false,
-      })
-      .mountAssets({ subpath: null, mountpoint: '/start9' }),
-    'minecraft-server-sub',
-  )
 
   const jre =
     javaVersion !== bundledJavaVersion
@@ -256,122 +219,181 @@ const minecraftDaemons = async (effects: T.Effects) => {
         ? moddedHealthGracePeriod
         : minecraftHealthGracePeriod,
   )
-  const minecraftDaemon = sdk.Daemon.of(effects, minecraftSub, {
-    command: minecraftEnv.START9_PACK_CACHE_KEY
-      ? ['bash', '/start9/start-hosted-modpack.sh']
-      : sdk.useEntrypoint(),
-    env: minecraftEnv,
-    onStdout: startup.onStdout,
-    onStderr: startup.onStderr,
-    sigtermTimeout: minecraftSigtermTimeout,
-  })
-  minecraftDaemon.onExit(() => startup.clearBoot())
   const playerWatch = new PlayerWatch(effects)
 
-  return sdk.Daemons.of(effects)
-    .addOneshot('ensure-jre', () =>
-      jre
-        ? {
-            subcontainer: minecraftSub,
-            exec: {
-              command: [
-                'bash',
-                '/start9/ensure-jre.sh',
-                javaVersion.slice(4),
-                jre,
-              ],
-            },
-            requires: [],
-          }
-        : null,
-    )
-    .addOneshot('rcon-firewall', {
-      subcontainer: minecraftSub,
-      exec: { command: ['sh', '-c', rconFirewallScript], user: 'root' },
-      requires: [],
-    })
-    .addDaemon(minecraftDaemonId, {
-      daemon: minecraftDaemon,
-      ready: {
-        display: i18n('Minecraft Server'),
-        // The SDK's grace period blanks the startup progress message.
-        gracePeriod: 0,
-        fn: async () => {
-          const attempt = startup.boot
-          const ready = await checkServerReady(effects)
-          if (attempt !== startup.boot) return startup.unavailable()
-          if (ready.result !== 'success') {
-            return startup.unavailable(ready.message)
-          }
+  // New console credentials re-run only this builder, which restarts the
+  // console and its proxy. Everything the Minecraft daemon uses is read above,
+  // so it needs no `uses`. Checks that must stop a start belong above too: the
+  // SDK only logs an error thrown in here.
+  return sdk.Daemons.dynamic(effects, async ({ effects: runEffects }) => {
+    const webAdmin = await watchStore(runEffects, (config) => ({
+      username: config.webAdminUsername,
+      password: config.webAdminPassword,
+    }))
+    if (!webAdmin) throw new Error('could not read store.json')
 
-          attempt?.markReady()
-          const status = await readServerStatus(world, engine)
-          return attempt === startup.boot
-            ? { ...ready, message: describeServer(status) }
-            : startup.unavailable()
-        },
-      },
-      requires: jre ? ['ensure-jre', 'rcon-firewall'] : ['rcon-firewall'],
-    })
-    .addHealthCheck('players', {
-      ready: {
-        display: i18n('Players'),
-        trigger: sdk.trigger.statusTrigger(30_000, {
-          starting: 1_000,
-          loading: 5_000,
-        }),
-        fn: playerWatch.check,
-      },
-      requires: [minecraftDaemonId],
-    })
-    .addDaemon('rcon-admin', {
-      subcontainer: sdk.SubContainer.of(
-        effects,
-        { imageId: 'rcon' },
-        sdk.Mounts.of().mountVolume({
+    const minecraftSub = sdk.SubContainer.of(
+      runEffects,
+      { imageId: 'minecraft-server' },
+      sdk.Mounts.of()
+        .mountVolume({
           volume: sdk.volumes.main,
-          subpath: 'rcon-db',
-          mountpoint: rconWebAdminDbPath,
+          subpath: instance,
+          mountpoint: '/data',
           readonly: false,
-        }),
-        'rcon-sub',
-      ),
-      exec: {
-        command: sdk.useEntrypoint(),
-        env: {
-          RWA_USERNAME: store.webAdminUsername,
-          RWA_PASSWORD: store.webAdminPassword,
-          RWA_ADMIN: 'TRUE',
-          RWA_RCON_HOST: 'localhost',
-          RWA_RCON_PORT: rconPort.toString(),
-          RWA_RCON_PASSWORD: props['rcon.password'],
+        })
+        .mountVolume({
+          volume: sdk.volumes.main,
+          subpath: 'start9',
+          mountpoint: '/data/start9',
+          readonly: false,
+        })
+        .mountAssets({ subpath: null, mountpoint: '/start9' }),
+      'minecraft-server-sub',
+    )
+
+    const minecraftDaemon = sdk.Daemon.of(runEffects, minecraftSub, {
+      command: minecraftEnv.START9_PACK_CACHE_KEY
+        ? ['bash', '/start9/start-hosted-modpack.sh']
+        : sdk.useEntrypoint(),
+      env: minecraftEnv,
+      onStdout: startup.onStdout,
+      onStderr: startup.onStderr,
+      sigtermTimeout: minecraftSigtermTimeout,
+    })
+    minecraftDaemon.onExit(() => startup.clearBoot())
+
+    const rconProxySub = sdk.SubContainer.of(
+      runEffects,
+      { imageId: 'rcon-proxy' },
+      null,
+      'rcon-proxy-sub',
+    )
+
+    return sdk.Daemons.of(runEffects)
+      .addOneshot('ensure-jre', () =>
+        jre
+          ? {
+              subcontainer: minecraftSub,
+              exec: {
+                command: [
+                  'bash',
+                  '/start9/ensure-jre.sh',
+                  javaVersion.slice(4),
+                  jre,
+                ],
+              },
+              requires: [],
+            }
+          : null,
+      )
+      .addOneshot('rcon-firewall', {
+        subcontainer: minecraftSub,
+        exec: { command: ['sh', '-c', rconFirewallScript], user: 'root' },
+        requires: [],
+      })
+      .addDaemon(minecraftDaemonId, {
+        daemon: minecraftDaemon,
+        ready: {
+          display: i18n('Minecraft Server'),
+          // The SDK's grace period blanks the startup progress message.
+          gracePeriod: 0,
+          fn: async () => {
+            const attempt = startup.boot
+            const ready = await checkServerReady(effects)
+            if (attempt !== startup.boot) return startup.unavailable()
+            if (ready.result !== 'success') {
+              return startup.unavailable(ready.message)
+            }
+
+            attempt?.markReady()
+            const status = await readServerStatus(world, engine)
+            return attempt === startup.boot
+              ? { ...ready, message: describeServer(status) }
+              : startup.unavailable()
+          },
         },
-      },
-      ready: {
-        display: i18n('RCON Web Admin'),
-        fn: () =>
-          sdk.healthCheck.checkPortListening(effects, webAdminPort, {
-            successMessage: i18n('Web admin is ready'),
-            errorMessage: i18n('Web admin is not ready'),
+        requires: jre ? ['ensure-jre', 'rcon-firewall'] : ['rcon-firewall'],
+      })
+      .addHealthCheck('players', {
+        ready: {
+          display: i18n('Players'),
+          trigger: sdk.trigger.statusTrigger(30_000, {
+            starting: 1_000,
+            loading: 5_000,
           }),
-      },
-      requires: [minecraftDaemonId],
-    })
-    .addDaemon('rcon-proxy', {
-      subcontainer: rconProxySub,
-      exec: {
-        command: sdk.useEntrypoint(),
-      },
-      ready: {
-        display: i18n('RCON Web Admin Proxy'),
-        fn: () =>
-          sdk.healthCheck.checkPortListening(effects, webAdminProxyPort, {
-            successMessage: i18n('Web admin proxy is ready'),
-            errorMessage: i18n('Web admin proxy is not ready'),
+          fn: playerWatch.check,
+        },
+        requires: [minecraftDaemonId],
+      })
+      .addDaemon('rcon-admin', {
+        subcontainer: sdk.SubContainer.of(
+          runEffects,
+          { imageId: 'rcon' },
+          sdk.Mounts.of().mountVolume({
+            volume: sdk.volumes.main,
+            subpath: 'rcon-db',
+            mountpoint: rconWebAdminDbPath,
+            readonly: false,
           }),
-      },
-      requires: ['rcon-admin'],
-    })
+          'rcon-sub',
+        ),
+        exec: {
+          command: sdk.useEntrypoint(),
+          env: {
+            RWA_USERNAME: webAdmin.username,
+            RWA_PASSWORD: webAdmin.password,
+            RWA_ADMIN: 'TRUE',
+            RWA_RCON_HOST: 'localhost',
+            RWA_RCON_PORT: rconPort.toString(),
+            RWA_RCON_PASSWORD: props['rcon.password'],
+          },
+        },
+        ready: {
+          display: i18n('RCON Web Admin'),
+          fn: () =>
+            sdk.healthCheck.checkPortListening(effects, webAdminPort, {
+              successMessage: i18n('Web admin is ready'),
+              errorMessage: i18n('Web admin is not ready'),
+            }),
+        },
+        requires: [minecraftDaemonId],
+      })
+      .addOneshot('rcon-proxy-config', {
+        // A oneshot, because the SDK repeats one that fails. In rcon-proxy's own
+        // `exec.fn`, SDK 5.0.1 could miss a stop that lands as nginx launches.
+        subcontainer: rconProxySub,
+        exec: {
+          fn: async (sub) => {
+            await sub.writeFile(
+              '/etc/nginx/conf.d/default.conf',
+              proxyConfig({
+                proxyPort: webAdminProxyPort,
+                upstreamPort: webAdminPort,
+                websocketPort: webAdminWsPort,
+              }),
+            )
+            return null
+          },
+        },
+        requires: [],
+      })
+      .addDaemon('rcon-proxy', {
+        subcontainer: rconProxySub,
+        exec: {
+          command: sdk.useEntrypoint(),
+        },
+        ready: {
+          display: i18n('RCON Web Admin Proxy'),
+          fn: () =>
+            sdk.healthCheck.checkPortListening(effects, webAdminProxyPort, {
+              successMessage: i18n('Web admin proxy is ready'),
+              errorMessage: i18n('Web admin proxy is not ready'),
+            }),
+        },
+        requires: ['rcon-admin', 'rcon-proxy-config'],
+      })
+  })
 }
 
 export const main = sdk.setupMain(async ({ effects }) => ({

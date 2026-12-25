@@ -18,6 +18,7 @@ import {
 import type { T } from '@start9labs/start-sdk'
 import { parse as parseNbt, simplify } from 'prismarine-nbt'
 import { type StoreConfig, storeJson } from './fileModels/store.json'
+import { i18n } from './i18n'
 import { sdk } from './sdk'
 
 const levelDatFilename = 'level.dat'
@@ -296,7 +297,10 @@ export const selectWorldForStart = async (
   effects: T.Effects,
   world: string,
 ) => {
-  await storeJson.merge(effects, { selectedWorld: world })
+  await storeJson.update(effects, (store) => {
+    if (!store) throw new Error(i18n('Configuration not found.'))
+    return { ...store, selectedWorld: world }
+  })
   await sdk.action.clearTask(effects, worldEngineTaskKey)
 }
 
