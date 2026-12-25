@@ -1,5 +1,9 @@
 import { utils } from '@start9labs/start-sdk'
-import { defaultWebAdminUsername, storeJson } from '../../fileModels/store.json'
+import {
+  defaultWebAdminUsername,
+  storeJson,
+  watchStore,
+} from '../../fileModels/store.json'
 import { i18n } from '../../i18n'
 import { sdk } from '../../sdk'
 
@@ -11,11 +15,11 @@ export const setWebAdminPassword = sdk.Action.withoutInput(
   async ({ effects }) => ({
     name: i18n('Set Web Admin Password'),
     description: i18n(
-      'Generate a new random password for the RCON Web Admin UI. The service cannot start until a password has been set.',
+      'Generate a new random password for the RCON Web Admin UI. A new installation cannot start until a password has been set.',
     ),
-    warning: (await storeJson.read((s) => s.webAdminPassword).const(effects))
+    warning: (await watchStore(effects, (s) => s.webAdminPassword))
       ? i18n(
-          'Replaces the Web Admin password; the current one stops working, and a running server restarts.',
+          'Replaces the Web Admin password. The current one stops working, and Web Admin restarts if it is running. Accounts added in Web Admin stay signed in and keep their passwords, but those that are not administrators must be assigned to the server again. Scheduled commands keep running. If someone else knew the old password, this alone may not shut them out: see the Instructions tab.',
         )
       : null,
     allowedStatuses: 'any',
@@ -27,13 +31,17 @@ export const setWebAdminPassword = sdk.Action.withoutInput(
       charset: passwordCharset,
       len: passwordLength,
     })
-    await storeJson.merge(effects, { webAdminPassword: password })
+    // `merge` would replace a missing store with one that has no worlds.
+    await storeJson.update(effects, (store) => {
+      if (!store) throw new Error(i18n('Configuration not found.'))
+      return { ...store, webAdminPassword: password }
+    })
 
     return {
       version: '1',
       title: i18n('Web Admin Password Set'),
       message: i18n(
-        'Your Web Admin password is shown below. Save it to a password manager before leaving this screen — it will not be retrievable again. The service is restarting to apply the new password.',
+        'Your Web Admin password is shown below. Save it to a password manager before leaving this screen — StartOS will not show it again.',
       ),
       result: {
         type: 'group',

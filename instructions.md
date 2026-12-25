@@ -1,6 +1,6 @@
 # Minecraft Server
 
-This package runs a vanilla Minecraft Java Edition server alongside a built-in RCON Web Admin console. There is no default Web Admin password — the service will not start until you run the **Set Web Admin Password** action, which generates a random password and shows it to you once.
+This package runs a vanilla Minecraft Java Edition server alongside a built-in RCON Web Admin console. There is no default Web Admin password — a new installation will not start until you run the **Set Web Admin Password** action, which generates a random password and shows it to you once.
 
 ## Documentation
 
@@ -9,7 +9,7 @@ This package runs a vanilla Minecraft Java Edition server alongside a built-in R
 ## What you get on StartOS
 
 - A vanilla Minecraft Java Edition server reachable on TCP port **25565**, surfaced as the **Minecraft Server** interface.
-- A web-based **RCON Web Admin** console for sending server commands and watching the live log, surfaced as the **Web Admin** interface.
+- A web console, Web Admin, for sending server commands and reading their replies, surfaced as the **RCON Web Admin** interface.
 - Package-managed `server.properties`: gameplay settings (game mode, difficulty, view/simulation distance, MOTD, max players, PvP, hardcore, flight, spawn protection, pause-when-empty, online mode) are written by the **Configure Server** action. Manual edits to keys the package doesn't model are preserved.
 - A managed whitelist edited over RCON and stored by Minecraft in `whitelist.json`, with enforcement flags persisted in `server.properties`.
 - Memory profiles (Starter / Standard / High, or a custom heap size) selected from the configuration form rather than tuned via JVM flags.
@@ -21,7 +21,7 @@ This package runs a vanilla Minecraft Java Edition server alongside a built-in R
 2. Start the service from the **Dashboard** tab. First boot writes a fresh `server.properties` with sane defaults and generates the default world.
 3. (Optional) Run **Configure Server** to adjust game mode, difficulty, memory profile, MOTD, max players, view/simulation distance, PvP, flight, hardcore, online mode, spawn protection, or pause-when-empty. The service restarts automatically to apply the changes. (The whitelist is managed separately via **Manage Whitelist**.)
 4. To let players reach the server from the public internet, forward TCP **25565** on your router to your StartOS host. LAN-only and Tor-only play work without any router changes. Pick the address you want each client to use from the **Minecraft Server** interface panel.
-5. Open the **Web Admin** interface in your browser and log in with `admin` plus the password generated in step 1 to send server commands and watch the live log.
+5. Open the **RCON Web Admin** interface in your browser and log in with `admin` plus the password generated in step 1 to send server commands and read their replies.
 
 ## Using Minecraft Server
 
@@ -37,11 +37,28 @@ The **Players** health check shows who is online, for example `2 of 20 online: A
 
 ### RCON Web Admin interface
 
-The **Web Admin** interface is the RCON-backed server console. Once logged in, you can issue any Minecraft server command (`op <player>`, `say`, `weather`, `gamerule`, etc.) and tail the live log. RCON traffic stays inside the package — only the proxied web UI is exposed.
+The **RCON Web Admin** interface is the RCON-backed server console. Once logged in, choose the server under **Pick a server**. If Web Admin says that the server is not available anymore, reload the page. If the page shows no **Console**, choose it under **Add a widget**. You can then issue any Minecraft server command (`op <player>`, `say`, `weather`, `gamerule`, etc.) and read the replies. The server's own log is in the service logs, not here. RCON traffic stays inside the package.
+
+You can add accounts for other people in Web Admin's **User Control Panel**. One that is not an administrator sees the server only while it is selected under **Assigned users**: in **Server Management**, press **Edit** beside the server, select the account and save. Every time Web Admin starts, including after a new Web Admin password, that selection goes back to `admin` alone, so select the account again.
+
+A new Web Admin password changes `admin` alone: the other accounts stay signed in and keep their own passwords. To sign one of them out, press **Edit** beside it in **User Control Panel** and save a new password. Change the `admin` password only with **Set Web Admin Password**: one you set in Web Admin lasts until Web Admin next starts.
+
+An administrator can copy the sign-in of every account, `admin` included, and a command that someone scheduled in Web Admin keeps running after a new password. So if you no longer trust someone who had an account or who knew the `admin` password, start Web Admin over:
+
+1. Stop the service.
+2. [SSH into your server](https://docs.start9.com/start-os/ssh.html) and delete Web Admin's folder:
+
+   ```
+   sudo rm -r /media/startos/data/package-data/volumes/minecraft/data/main/rcon-db
+   ```
+
+3. Run **Set Web Admin Password**, then start the service.
+
+Web Admin then has the `admin` account alone and an empty dashboard. This does not undo commands they sent to the game, such as making a player an operator. A backup made earlier still holds the old accounts and password, so start over again if you restore one.
 
 ### Setup actions
 
-- **Set Web Admin Password** — generate a fresh random Web Admin password and show it once. Re-run any time to rotate the password; it asks for confirmation first, and the service restarts automatically to apply it.
+- **Set Web Admin Password** — generate a fresh random password for `admin` and show it once. Run it again any time, for example if you lose the password; it asks for confirmation first. If Web Admin is running, it restarts, and you sign in again with the new password. The Minecraft server keeps running and players stay connected. If someone else knew the old password, this action alone may not shut them out: see **RCON Web Admin interface** above.
 - **Configure Server** — gameplay, world generation, performance, networking-related toggles (online mode, max players), and memory profile.
 - **Mod Loader** — change what the current world runs on: Vanilla, NeoForge, Fabric, or a Modrinth modpack. For NeoForge or Fabric, **Enter a version** shows your saved Minecraft version; to browse the list instead, select **Choose a stable release**. Enter Modrinth project slugs for any mods you want (a row left empty is ignored), and required dependencies download automatically. A new world opens on the loader's newest stable Minecraft release. Saving is refused, naming the mod, if the server could not install it: a mod with no build on Modrinth for the chosen loader and Minecraft version, a version pin Modrinth can't resolve, or a name that isn't a mod. Leave the loader build blank to follow releases, or enter an exact build to pin it. A Modrinth modpack brings its own Minecraft version, loader build, mods, and configs. The server runs on the Java each Minecraft version needs and downloads it the first time; it checks for updates each time it starts and keeps using its downloaded Java if an update fails.
 - **Get Server Info** — see the same Minecraft Server status as on the Dashboard, including installed versions and whether the loader build is pinned. The action also shows saved settings, configured mods and the Web Admin username.

@@ -347,6 +347,8 @@ export const configureServer = sdk.Action.withInput(
     }
 
     const priorMemory = await storeJson.read((store) => store.memory).once()
+    // Checked before the first write too, so a missing store changes no file.
+    if (!priorMemory) throw new Error(i18n('Configuration not found.'))
 
     await serverProperties.merge(effects, {
       gamemode: input.gameMode,
@@ -363,7 +365,10 @@ export const configureServer = sdk.Action.withInput(
       motd: input.motd ?? '',
     })
 
-    await storeJson.merge(effects, { memory: resolvedMemory })
+    await storeJson.update(effects, (store) => {
+      if (!store) throw new Error(i18n('Configuration not found.'))
+      return { ...store, memory: { ...store.memory, ...resolvedMemory } }
+    })
 
     if (isDeepStrictEqual(priorMemory, resolvedMemory)) {
       await effects.restart()

@@ -79,7 +79,7 @@ export const getServerInfo = sdk.Action.withoutInput(
               i18n('Username'),
               store.webAdminUsername,
               i18n(
-                'Access the Web Admin UI through the "Web Admin" interface in StartOS.',
+                'Access the Web Admin UI through the "RCON Web Admin" interface in StartOS.',
               ),
             ),
             copyable: true,
