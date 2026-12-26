@@ -1,7 +1,7 @@
 import { utils } from '@start9labs/start-sdk'
 import {
   defaultWebAdminUsername,
-  storeJson,
+  updateStore,
   watchStore,
 } from '../../fileModels/store.json'
 import { i18n } from '../../i18n'
@@ -17,7 +17,7 @@ export const setWebAdminPassword = sdk.Action.withoutInput(
     description: i18n(
       'Generate a new random password for the RCON Web Admin UI. A new installation cannot start until a password has been set.',
     ),
-    warning: (await watchStore(effects, (s) => s.webAdminPassword))
+    warning: (await watchStore(effects, (s) => Boolean(s.webAdminPassword)))
       ? i18n(
           'Replaces the Web Admin password. The current one stops working, and Web Admin restarts if it is running. Accounts added in Web Admin stay signed in and keep their passwords, but those that are not administrators must be assigned to the server again. Scheduled commands keep running. If someone else knew the old password, this alone may not shut them out: see the Instructions tab.',
         )
@@ -31,11 +31,10 @@ export const setWebAdminPassword = sdk.Action.withoutInput(
       charset: passwordCharset,
       len: passwordLength,
     })
-    // `merge` would replace a missing store with one that has no worlds.
-    await storeJson.update(effects, (store) => {
-      if (!store) throw new Error(i18n('Configuration not found.'))
-      return { ...store, webAdminPassword: password }
-    })
+    await updateStore(effects, (store) => ({
+      ...store,
+      webAdminPassword: password,
+    }))
 
     return {
       version: '1',

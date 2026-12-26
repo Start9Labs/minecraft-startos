@@ -1,4 +1,5 @@
 import { z, FileHelper, utils, type T } from '@start9labs/start-sdk'
+import { i18n } from '../i18n'
 import { sdk } from '../sdk'
 
 export const defaultInitialMemory = '1G'
@@ -117,23 +118,38 @@ export const worldSettings = (
     ? (store.worlds[world] ?? null)
     : null
 
-// The parser's own message can quote the password. And because `onRead` parses,
-// `merge` fails on a damaged store, which `FileHelper.json` would rebuild
-// without its worlds.
+// The parser's own message can quote the password. And `merge` rebuilds a file
+// that `FileHelper.json` cannot parse, or whose JSON is not an object, from the
+// defaults: a store without its worlds. An error from `onRead` prevents both.
 export const storeJson = FileHelper.string<StoreConfig, unknown>(
   { base: sdk.volumes.main, subpath: 'start9/store.json' },
   storeConfigSchema,
   {
     onRead: (text) => {
+      let value: unknown
       try {
-        return JSON.parse(text)
+        value = JSON.parse(text)
       } catch {
         throw new Error('store.json is not valid JSON')
       }
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+        throw new Error('store.json must contain a JSON object')
+      }
+      return value
     },
     onWrite: (store) => JSON.stringify(store, null, 2),
   },
 )
+
+/** Fails before `change` runs if the store is missing or not a JSON object. */
+export const updateStore = (
+  effects: T.Effects,
+  change: (store: StoreConfig) => StoreConfig | Promise<StoreConfig>,
+) =>
+  storeJson.update(effects, (store) => {
+    if (!store) throw new Error(i18n('Configuration not found.'))
+    return change(store)
+  })
 
 /**
  * Like `storeJson.read(map).const()`, whose watch ends at the first text it

@@ -72,7 +72,7 @@ One volume, holding a server folder for every world plus the package's own files
 | `instances/<world>/`                 | The image     | One world's whole server folder: jars, `libraries/`, `mods/`, `config/`, logs, installer manifests and its own `server.properties` |
 | `instances/<world>/world/`           | Minecraft     | The save, with `level.dat`                                                                                                         |
 | `instances/<world>/.start9-pack-key` | Server runner | Cache key for the hosted pack and exclusions last applied in that folder                                                           |
-| `start9/server.properties`           | Init, actions | The package's server settings, copied into the selected world's folder on start                                                    |
+| `start9/server.properties`           | Init, actions | The package's server settings, merged into the selected world's own file on start                                                  |
 | `start9/players/`                    | Minecraft     | `whitelist.json`, `ops.json`, `banned-players.json`, `banned-ips.json`, shared by every world                                      |
 | `start9/store.json`                  | Init, actions | Memory, credentials, world selection, engines and seeds                                                                            |
 | `start9/modpacks/`                   | Actions       | One `.mrpack` per pack-file world, uploaded or downloaded from a link                                                              |
@@ -80,7 +80,7 @@ One volume, holding a server folder for every world plus the package's own files
 | `rcon-db/`                           | The console   | Its own accounts, settings and widgets                                                                                             |
 | `replaced/<world>/<time>/`           | Mod Loader    | Setup files set aside when a world with no save switched loader                                                                    |
 
-**Each world runs in its own server folder.** `main` mounts `instances/<selected world>` at `/data` and `start9/` at `/data/start9` inside it, so the image, the loader and any pack write only into that world's folder. Worlds never share mods, configs, libraries or a half-finished pack install; a modded world's folder costs its own copy of the loader and libraries. Each folder's `server.properties` is the package's copy plus `level-name=world` and that world's seed, written before the image starts. The chosen name identifies the outer folder, not a path inside the server. Minecraft rewrites its own copy freely.
+**Each world runs in its own server folder.** `main` mounts `instances/<selected world>` at `/data` and `start9/` at `/data/start9` inside it, so the image, the loader and any pack write only into that world's folder. Worlds never share mods, configs, libraries or a half-finished pack install; a modded world's folder costs its own copy of the loader and libraries. Before the image starts, `main` merges the package's `server.properties`, `level-name=world` and the selected world's seed into that world's own `server.properties`, and keeps that file's other keys. The chosen name identifies the outer folder, not a path inside the server. Minecraft rewrites its own copy freely.
 
 **The player lists are one set for the whole server.** Each world's folder links `whitelist.json`, `ops.json`, `banned-players.json` and `banned-ips.json` to `/data/start9/players/` (`prepareInstance` in `startos/worlds.ts`). Minecraft rewrites those files in place, so writes go through the links. A pack's override extraction would replace a link with its own file, so the four names are in the pack exclusions.
 
@@ -92,25 +92,27 @@ The console's database is a **subpath of the same volume** mounted into its own 
 
 Two models, read two different ways — and the difference is deliberate.
 
-| File                       | Format | Modelled                                     | Written by                                                 |
-| -------------------------- | ------ | -------------------------------------------- | ---------------------------------------------------------- |
-| `start9/server.properties` | INI    | Yes — `FileHelper.ini`                       | Init and actions; `main` copies it into the world's folder |
-| `start9/store.json`        | JSON   | Yes — `FileHelper.string` with a JSON parser | Init and actions                                           |
+| File                       | Format | Modelled                                     | Written by                                                   |
+| -------------------------- | ------ | -------------------------------------------- | ------------------------------------------------------------ |
+| `start9/server.properties` | INI    | Yes — `FileHelper.ini`                       | Init and actions; `main` merges it into the world's own file |
+| `start9/store.json`        | JSON   | Yes — `FileHelper.string` with a JSON parser | Init and actions                                             |
 
 **The store is read reactively; `server.properties` is read once at start.** On a running service, a change to the memory settings, the selected world, or that world's engine or seed restarts the service. A new console password restarts only the console and its proxy, if they are running. Configure Server calls for a restart itself when the memory settings did not change.
 
-**A damaged or missing store stops the next start, not a running service.** The running service carries on with the values it last read, and follows the file again once it is repaired. The actions that save to the store fail instead of writing a new one.
+**A missing store or one that is not a JSON object stops the next start, not a running service.** The running service carries on with the values it last read and follows the file again once it is repaired. An action that saves to the store fails if it finds the store missing (usually `Configuration not found.`) or not a JSON object, instead of writing a new one. Delete World skips its save if the store goes missing after that check.
 
-- **A start** fails with `store.json is not valid JSON` or `no store.json` in the log, and StartOS repeats it until it succeeds.
-- **Init** runs first at a container rebuild, an update and a restart of StartOS. On a damaged store it fails, and StartOS does not repeat it: repair the file, then rebuild the container. A failed update leaves the previous version installed, so run the update again after that.
-- **A missing store** is made anew by init from the defaults, with `world` selected and no engines, seeds or console password. Init then raises the Set World Engine task. The saved worlds stay in `instances/`. Give each one the engine it had: the form opens at Vanilla, and with no engine stored, the package accepts that even for a modded world, which can break it.
-- **To repair the file** while the service is down, use SSH, because `attach` needs a running service: `/media/startos/data/package-data/volumes/minecraft/data/main/start9/store.json`.
+- **A start** fails with `store.json is not valid JSON`, `store.json must contain a JSON object`, or `no store.json` in the log. StartOS repeats it until it succeeds. If the file breaks between the start's check of it and its read of the console password, the daemons wait for its repair, and the log shows `could not read store.json` for a missing one.
+- **Init** runs first at a container rebuild, an update, a restore and a restart of StartOS. If the store exists but is not a JSON object, init fails: repair the file, then rebuild the container. A failed update leaves the previous version installed: repair the file, then run the update again.
+- **A missing store** is made anew by init from the defaults, so rebuild the container. The new store selects `world`, has the default memory, and has no engines, seeds or console password. Init then raises the Set World Engine task for `world`. Worlds in `instances/` stay there: set the memory with Configure Server, give each world the engine it had, choose yours with Select World, and run Set Web Admin Password. The engine form opens at Vanilla, and with no engine stored, the package accepts that even for a modded world, which can break it.
+- **To repair the file** while the service is down, use SSH, because `attach` needs a running service: `/media/startos/data/package-data/volumes/minecraft/data/main/start9/store.json`. If a Set World Engine task is still open after the repair, rebuild the container: init ends the task when the selected world has an engine. If nothing is left to repair, write `{}` into the file, then rebuild the container or, after a failed update, run that update again. Init fills in the defaults, as for a missing store.
 
-Three properties are **pinned rather than merely defaulted**: RCON being enabled, the RCON port, and the server port. They are `z.literal(...).catch(...)`, so an edited value is **repaired on read** — the package's control plane and its health checks depend on them.
+**Within a JSON object, a field that is missing, or that the file model rejects, takes the model's default,** and the next init or saving action writes that default into the file. One malformed mod entry empties its world's mod list, and a rejected `loader`, `minecraftVersion` or `build` removes the world's whole engine, so stop the service and copy the file before you edit it.
+
+Three properties of `server.properties` are **pinned rather than merely defaulted**: RCON being enabled, the RCON port, and the server port. They are `z.literal(...).catch(...)`, so an edited value is **repaired on read** — the package's control plane and its health checks depend on them.
 
 The RCON password is generated once at install and lives in the same file. It is the credential the console, the `players` health check and every RCON-driven action authenticate with; it is never shown to the user and never needs to be.
 
-`server.properties` also holds everything the **Configure Server** action edits — game mode, difficulty, distances, PvP, whitelist enforcement, MOTD — with each field validated and range-checked on read, so a hand-edited nonsense value falls back to its default rather than failing the start.
+`server.properties` also holds every setting that the **Configure Server** action edits except the memory — game mode, difficulty, distances, PvP, MOTD — and the switch of **Manage Whitelist**, with each field validated on read, so a hand-edited value that the file model rejects falls back to its default rather than failing the start.
 
 The store holds memory, console credentials, `selectedWorld`, and `worlds`, each world's **engine** and optional generation seed keyed by its folder name. An engine is Vanilla; NeoForge or Fabric with a Minecraft version, an optional loader build and a mod list; or a modpack pinned to one Modrinth version or kept as a pack file, with its Minecraft release and loader. Startup reads the selected world and its engine together, then writes the fixed save directory and that world's seed to its `server.properties`. Selection never rewrites the previous server's launch file. Java is never stored. A world without an engine cannot be started.
 
@@ -159,7 +161,7 @@ The gameplay settings and the memory allocation.
 
 - **What it changes:** most of `server.properties`, plus the memory profile in the store.
 - **Cost:** the service restarts.
-- **Repeat safety:** idempotent, pre-filled from the current state. Memory offers three named profiles plus a custom pair, and a maximum below the minimum is rejected rather than saved.
+- **Repeat safety:** idempotent, pre-filled from the current state. If the action fails with `File update timed out after 5000ms`, the save took too long: `server.properties` may already hold the new settings, the memory is unchanged, and nothing has restarted. Run it again, and enter all your changes again. Memory offers three named profiles plus a custom pair, and a maximum below the minimum is rejected rather than saved.
 
 #### Mod Loader
 
@@ -207,7 +209,7 @@ Stores a new world's engine and optional seed, then selects it. Minecraft genera
 
 #### Set World Engine
 
-Gives an engine to a world that has none: a legacy or imported save, or an ungenerated configured world whose engine could not be migrated. A saved world needs a readable Minecraft release in `level.dat` and an engine on that release or newer. On update, the migration gives the configured world the compatible engine its old settings described, otherwise it waits for this action. Migration keeps uploaded packs and moves the direct-link cache to `start9/modpacks/legacy-direct.mrpack`. It adopts a hosted version only when the manifest matches the old source. If migration cannot verify a compatible engine, the old server's mods and overrides are retained outside the world's server folder; an adopted engine does not load them automatically.
+Gives an engine to a world that has none, such as a legacy or imported save, or an ungenerated configured world whose engine could not be migrated. A saved world needs a readable Minecraft release in `level.dat` and an engine on that release or newer. On update, the migration gives the configured world the compatible engine its old settings described, otherwise it waits for this action. Migration keeps uploaded packs and moves the direct-link cache to `start9/modpacks/legacy-direct.mrpack`. It adopts a hosted version only when the manifest matches the old source. If migration cannot verify a compatible engine, the old server's mods and overrides are retained outside the world's server folder; an adopted engine does not load them automatically.
 
 #### Select World
 
@@ -235,10 +237,10 @@ The time rows come from `time query`, whose replies depend on the Minecraft vers
 
 ## Tasks
 
-| Task                   | Severity   | Raised when                                     | Cleared when                                             |
-| ---------------------- | ---------- | ----------------------------------------------- | -------------------------------------------------------- |
-| Set Web Admin Password | `critical` | Install                                         | The action runs                                          |
-| Set World Engine       | `critical` | Init finds a configured world without an engine | It gets an engine, or a world with an engine is selected |
+| Task                   | Severity   | Raised when                                     | Cleared when                                                                         |
+| ---------------------- | ---------- | ----------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Set Web Admin Password | `critical` | Install                                         | The action runs                                                                      |
+| Set World Engine       | `critical` | Init finds a configured world without an engine | An action gives it an engine or selects another world, or init finds that it has one |
 
 `critical` blocks the service from starting and suspends the ordinary controls, so a fresh install shows the task and nothing else.
 
@@ -297,7 +299,7 @@ A restored instance comes back with the same worlds, console and RCON passwords,
 6. **Deleting a world requires stopping the service**, and cannot target the active world.
 7. **Individual mods come from Modrinth only**, by project slug. A whole pack can be uploaded as a `.mrpack`, which is the way to bring in a mod from anywhere else.
 8. **A backup disconnects every player.** StartOS stops the service for it, and starts it again afterwards if it was running.
-9. **`server.properties` is managed by the package.** The image's own environment-variable generation is disabled, so settings not exposed by an action must be edited in `start9/server.properties`; a world folder's copy is overwritten on start.
+9. **`server.properties` is managed by the package.** The image's own environment-variable generation is disabled, so for a setting that no action offers, edit `start9/server.properties`. On start, `main` merges that file into the world's own, where an edit to the same key is lost. The package sets `level-name`, `level-seed` and the three pinned properties itself.
 10. **A cached Java may be out of date while an update is unavailable.** The server checks again on the next start; there is no action to refresh or remove a runtime.
 
 ---
@@ -321,7 +323,7 @@ subcontainers:
 volumes:
   main: /data # instances/<world>/ mounted at /data, start9/ at /data/start9; rcon-db/ into the console
 file_models:
-  - start9/server.properties # ini; read .once(); copied into instances/<world>/server.properties with level-name=world and the saved seed
+  - start9/server.properties # ini; read .once(); merged into instances/<world>/server.properties with level-name=world and the saved seed
   - start9/store.json # json; watch the selection, its engine and seed, memory and console credentials
 startos_managed_env_vars:
   - EULA
@@ -358,7 +360,7 @@ actions:
   - get-live-server-stats # only-running
 tasks:
   - { action: set-web-admin-password, severity: critical } # install only
-  - { action: set-world-engine, severity: critical } # while the configured world has no engine
+  - { action: set-world-engine, severity: critical } # raised by init when the configured world has no engine
 health_checks:
   - minecraft-server # game then RCON; 30s vanilla / 300s NeoForge or Fabric / 900s modpack
   - players # `list uuids` over RCON; after three polls in a row without a player list: failure if the last got no answer, disabled if its reply was unreadable

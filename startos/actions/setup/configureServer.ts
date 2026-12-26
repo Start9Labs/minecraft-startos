@@ -1,4 +1,4 @@
-import { isDeepStrictEqual } from 'node:util'
+import { utils } from '@start9labs/start-sdk'
 import {
   defaultAllowFlight,
   defaultDifficulty,
@@ -18,6 +18,7 @@ import {
   defaultInitialMemory,
   defaultMaximumMemory,
   storeJson,
+  updateStore,
 } from '../../fileModels/store.json'
 import { i18n } from '../../i18n'
 import { sdk } from '../../sdk'
@@ -346,31 +347,32 @@ export const configureServer = sdk.Action.withInput(
       resolvedMemory = memoryProfiles[input.memory.selection]
     }
 
-    const priorMemory = await storeJson.read((store) => store.memory).once()
-    // Checked before the first write too, so a missing store changes no file.
-    if (!priorMemory) throw new Error(i18n('Configuration not found.'))
-
-    await serverProperties.merge(effects, {
-      gamemode: input.gameMode,
-      difficulty: input.difficulty,
-      'max-players': input.maxPlayers,
-      'view-distance': input.viewDistance,
-      'simulation-distance': input.simulationDistance,
-      'online-mode': input.onlineMode,
-      pvp: input.pvp,
-      'allow-flight': input.allowFlight,
-      hardcore: input.hardcore,
-      'spawn-protection': input.spawnProtection,
-      'pause-when-empty-seconds': input.pauseWhenEmptySeconds,
-      motd: input.motd ?? '',
+    // Inside the store's update, so that a store it refuses changes neither
+    // file. The store comes last: its change restarts the service, which reads
+    // both. The SDK allows five seconds for this: on a slower disk the action
+    // fails, and server.properties may be saved already.
+    let memoryUnchanged = false
+    await updateStore(effects, async (store) => {
+      await serverProperties.merge(effects, {
+        gamemode: input.gameMode,
+        difficulty: input.difficulty,
+        'max-players': input.maxPlayers,
+        'view-distance': input.viewDistance,
+        'simulation-distance': input.simulationDistance,
+        'online-mode': input.onlineMode,
+        pvp: input.pvp,
+        'allow-flight': input.allowFlight,
+        hardcore: input.hardcore,
+        'spawn-protection': input.spawnProtection,
+        'pause-when-empty-seconds': input.pauseWhenEmptySeconds,
+        motd: input.motd ?? '',
+      })
+      const memory = { ...store.memory, ...resolvedMemory }
+      memoryUnchanged = utils.deepEqual(store.memory, memory)
+      return { ...store, memory }
     })
 
-    await storeJson.update(effects, (store) => {
-      if (!store) throw new Error(i18n('Configuration not found.'))
-      return { ...store, memory: { ...store.memory, ...resolvedMemory } }
-    })
-
-    if (isDeepStrictEqual(priorMemory, resolvedMemory)) {
+    if (memoryUnchanged) {
       await effects.restart()
     }
   },
