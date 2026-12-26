@@ -1,4 +1,5 @@
 import { z, FileHelper, utils, type T } from '@start9labs/start-sdk'
+import { i18n } from '../i18n'
 import { sdk } from '../sdk'
 
 export const defaultInitialMemory = '1G'
@@ -125,15 +126,30 @@ export const storeJson = FileHelper.string<StoreConfig, unknown>(
   storeConfigSchema,
   {
     onRead: (text) => {
+      let value: unknown
       try {
-        return JSON.parse(text)
+        value = JSON.parse(text)
       } catch {
         throw new Error('store.json is not valid JSON')
       }
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+        throw new Error('store.json must contain a JSON object')
+      }
+      return value
     },
     onWrite: (store) => JSON.stringify(store, null, 2),
   },
 )
+
+/** Rejects an absent or malformed store before invoking the callback. */
+export const updateStore = (
+  effects: T.Effects,
+  change: (store: StoreConfig) => StoreConfig | Promise<StoreConfig>,
+) =>
+  storeJson.update(effects, (store) => {
+    if (!store) throw new Error(i18n('Configuration not found.'))
+    return change(store)
+  })
 
 /**
  * Like `storeJson.read(map).const()`, whose watch ends at the first text it

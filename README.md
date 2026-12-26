@@ -99,10 +99,10 @@ Two models, read two different ways — and the difference is deliberate.
 
 **The store is read reactively; `server.properties` is read once at start.** On a running service, a change to the memory settings, the selected world, or that world's engine or seed restarts the service. A new console password restarts only the console and its proxy, if they are running. Configure Server calls for a restart itself when the memory settings did not change.
 
-**A damaged or missing store stops the next start, not a running service.** The running service carries on with the values it last read, and follows the file again once it is repaired. The actions that save to the store fail instead of writing a new one.
+**A missing store or one that is not a JSON object stops the next start, not a running service.** The running service carries on with the values it last read and follows the file again once it is repaired. Actions that save to the store fail instead of writing a new one. Within a JSON object, individual fields still use the file model's defaults when missing or invalid.
 
-- **A start** fails with `store.json is not valid JSON` or `no store.json` in the log, and StartOS repeats it until it succeeds.
-- **Init** runs first at a container rebuild, an update and a restart of StartOS. On a damaged store it fails, and StartOS does not repeat it: repair the file, then rebuild the container. A failed update leaves the previous version installed, so run the update again after that.
+- **A start** fails with `store.json is not valid JSON`, `store.json must contain a JSON object`, or `no store.json` in the log. StartOS repeats it until it succeeds.
+- **Init** runs first at a container rebuild, an update and a restart of StartOS. If the store exists but is not a JSON object, init fails and StartOS does not repeat it: repair the file, then rebuild the container. A failed update leaves the previous version installed, so run the update again after that.
 - **A missing store** is made anew by init from the defaults, with `world` selected and no engines, seeds or console password. Init then raises the Set World Engine task. The saved worlds stay in `instances/`. Give each one the engine it had: the form opens at Vanilla, and with no engine stored, the package accepts that even for a modded world, which can break it.
 - **To repair the file** while the service is down, use SSH, because `attach` needs a running service: `/media/startos/data/package-data/volumes/minecraft/data/main/start9/store.json`.
 

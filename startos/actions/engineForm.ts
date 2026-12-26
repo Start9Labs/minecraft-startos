@@ -5,7 +5,7 @@ import {
   type ModEntry,
   moddedDefaultVersion,
   type StandaloneModLoader,
-  storeJson,
+  updateStore,
   type WorldSettings,
 } from '../fileModels/store.json'
 import { i18n } from '../i18n'
@@ -473,10 +473,10 @@ export const saveWorldEngine = async (
       throw error
     }
     const settings: WorldSettings = { engine, seed }
-    await storeJson.update(effects, (store) => {
-      if (!store) throw new Error(i18n('Configuration not found.'))
-      return { ...store, worlds: { ...store.worlds, [world]: settings } }
-    })
+    await updateStore(effects, (store) => ({
+      ...store,
+      worlds: { ...store.worlds, [world]: settings },
+    }))
   })
   if (previousFile && previousFile !== nextFile)
     await removePackFile(previousFile)
