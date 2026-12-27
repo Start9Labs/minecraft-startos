@@ -154,13 +154,13 @@ const dict = {
 
   // actions/setWebAdminPassword.ts
   'Set Web Admin Password': 340,
-  'Generate a new random password for the RCON Web Admin UI. The service cannot start until a password has been set.': 341,
+  'Generate a new random password for the RCON Web Admin UI. A new installation cannot start until a password has been set.': 341,
   'Web Admin Password Set': 344,
-  'Your Web Admin password is shown below. Save it to a password manager before leaving this screen — it will not be retrievable again. The service is restarting to apply the new password.': 345,
+  'Your Web Admin password is shown below. Save it to a password manager before leaving this screen — StartOS will not show it again.': 345,
   Username: 346,
-  'Access the Web Admin UI through the "Web Admin" interface in StartOS.': 347,
+  'Access the Web Admin UI through the "RCON Web Admin" interface in StartOS.': 347,
   Password: 348,
-  'Replaces the Web Admin password; the current one stops working, and a running server restarts.': 349,
+  'Replaces the Web Admin password. The current one stops working, and Web Admin restarts if it is running. Accounts added in Web Admin stay signed in and keep their passwords, but those that are not administrators must be assigned to the server again. Scheduled commands keep running. If someone else knew the old password, this alone may not shut them out: see the Instructions tab.': 349,
 
   // actions/getServerInfo.ts
   'Get Server Info': 360,

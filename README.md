@@ -12,7 +12,7 @@
 A Minecraft Java Edition server, packaged from [itzg's server image](https://github.com/itzg/docker-minecraft-server). This package manages `server.properties` itself, drives the server over RCON for the things a config file cannot express, and puts a web admin console in front of it.
 
 - **Upstream repo:** <https://github.com/itzg/docker-minecraft-server>
-- **Wrapper repo:** <https://github.com/Start9-Community/minecraft-startos>
+- **Wrapper repo:** <https://github.com/Start9Labs/minecraft-startos>
 
 ---
 
@@ -53,7 +53,7 @@ Three images, and **the Java the server runs on is decided at start**.
 
 On every start the oneshot asks Adoptium for the latest build of the selected Java line. It checks that build against `start9/jre/<version>/.adoptium-release` and downloads it if the marker differs or is missing. It verifies the archive's SHA-256 against the Adoptium API, unpacks it beside the installed runtime, and removes the emSign roots from the new `cacerts` before activation. If the refresh fails, it keeps the cached runtime. The oneshot checks the cached `cacerts` and removes those roots on starts without an update. If activation was interrupted after moving the old runtime aside, the next start restores it before checking Adoptium.
 
-The server image is built through the root `Dockerfile`, a layer that installs `iptables`, upgrades Ubuntu's `ca-certificates` and removes the emSign roots from the bundled Java's `cacerts`. It stays on every bump; the Java root removal does nothing once upstream's `cacerts` is clean, while the `ca-certificates` upgrade still runs at build time. The server image and the `itzg/rcon` image the console's code is taken from are **pinned by digest**, so a rebuild produces the same bits rather than following a moving tag. The downloaded runtimes are not pinned: each is the latest GA build of its release line at download time.
+The server image is built through the root `Dockerfile`, a layer that installs `iptables`, upgrades Ubuntu's `ca-certificates` and removes the emSign roots from the bundled Java's `cacerts`. It stays on every bump; the Java root removal does nothing once upstream's `cacerts` is clean, while the `ca-certificates` upgrade still runs at build time. The server image, the `itzg/rcon` image the console's code is taken from, and nginx are **pinned by digest**, so a rebuild starts from the same images rather than following a moving tag. The downloaded runtimes are not pinned: each is the latest GA build of its release line at download time.
 
 **The console image is built here, not consumed as-is.** It copies rcon-web-admin, with its installed dependencies and core widgets, out of the `itzg/rcon` image and runs it on a digest-pinned Node.js runtime. It also applies two patches to rcon-web-admin's browser code — a `history.pushState` call that throws and takes the page down with it, and a dropdown that renders empty until it is refreshed. The build fails loudly if either patch no longer applies, rather than silently shipping an unpatched console.
 
@@ -72,15 +72,15 @@ One volume, holding a server folder for every world plus the package's own files
 | `instances/<world>/`                 | The image     | One world's whole server folder: jars, `libraries/`, `mods/`, `config/`, logs, installer manifests and its own `server.properties` |
 | `instances/<world>/world/`           | Minecraft     | The save, with `level.dat`                                                                                                         |
 | `instances/<world>/.start9-pack-key` | Server runner | Cache key for the hosted pack and exclusions last applied in that folder                                                           |
-| `start9/server.properties`           | Actions       | The package's server settings, copied into the selected world's folder on start                                                    |
+| `start9/server.properties`           | Init, actions | The package's server settings, merged into the selected world's own file on start                                                  |
 | `start9/players/`                    | Minecraft     | `whitelist.json`, `ops.json`, `banned-players.json`, `banned-ips.json`, shared by every world                                      |
-| `start9/store.json`                  | Actions       | Memory, credentials, world selection, engines and seeds                                                                            |
+| `start9/store.json`                  | Init, actions | Memory, credentials, world selection, engines and seeds                                                                            |
 | `start9/modpacks/`                   | Actions       | One `.mrpack` per pack-file world, uploaded or downloaded from a link                                                              |
 | `start9/jre/<version>/`              | `ensure-jre`  | A downloaded Java runtime, replaced when Adoptium has a newer build                                                                |
-| `rcon-db/`                           | The console   | Its own settings and widgets                                                                                                       |
+| `rcon-db/`                           | The console   | Its own accounts, settings and widgets                                                                                             |
 | `replaced/<world>/<time>/`           | Mod Loader    | Setup files set aside when a world with no save switched loader                                                                    |
 
-**Each world runs in its own server folder.** `main` mounts `instances/<selected world>` at `/data` and `start9/` at `/data/start9` inside it, so the image, the loader and any pack write only into that world's folder. Worlds never share mods, configs, libraries or a half-finished pack install; a modded world's folder costs its own copy of the loader and libraries. Each folder's `server.properties` is the package's copy plus `level-name=world` and that world's seed, written before the image starts. The chosen name identifies the outer folder, not a path inside the server. Minecraft rewrites its own copy freely.
+**Each world runs in its own server folder.** `main` mounts `instances/<selected world>` at `/data` and `start9/` at `/data/start9` inside it, so the image, the loader and any pack write only into that world's folder. Worlds never share mods, configs, libraries or a half-finished pack install; a modded world's folder costs its own copy of the loader and libraries. Before the image starts, `main` merges the package's `server.properties`, `level-name=world` and the selected world's seed into that world's own `server.properties`, and keeps that file's other keys. The chosen name identifies the outer folder, not a path inside the server. Minecraft rewrites its own copy freely.
 
 **The player lists are one set for the whole server.** Each world's folder links `whitelist.json`, `ops.json`, `banned-players.json` and `banned-ips.json` to `/data/start9/players/` (`prepareInstance` in `startos/worlds.ts`). Minecraft rewrites those files in place, so writes go through the links. A pack's override extraction would replace a link with its own file, so the four names are in the pack exclusions.
 
@@ -92,20 +92,31 @@ The console's database is a **subpath of the same volume** mounted into its own 
 
 Two models, read two different ways — and the difference is deliberate.
 
-| File                       | Format | Modelled                | Written by                                        |
-| -------------------------- | ------ | ----------------------- | ------------------------------------------------- |
-| `start9/server.properties` | INI    | Yes — `FileHelper.ini`  | Actions; `main` copies it into the world's folder |
-| `start9/store.json`        | JSON   | Yes — `FileHelper.json` | Actions only                                      |
+| File                       | Format | Modelled                                     | Written by                                                   |
+| -------------------------- | ------ | -------------------------------------------- | ------------------------------------------------------------ |
+| `start9/server.properties` | INI    | Yes — `FileHelper.ini`                       | Init and actions; `main` merges it into the world's own file |
+| `start9/store.json`        | JSON   | Yes — `FileHelper.string` with a JSON parser | Init and actions                                             |
 
-**The store is read reactively; `server.properties` is read once at start**, and the actions that change only that file call for a restart themselves.
+**The store is read reactively; `server.properties` is read once at start.** On a running service, a change to the memory settings, the selected world, or that world's engine or seed restarts the service. A new console password restarts only the console and its proxy, if they are running. Configure Server calls for a restart itself when the memory settings did not change.
 
-Three properties are **pinned rather than merely defaulted**: RCON being enabled, the RCON port, and the server port. They are `z.literal(...).catch(...)`, so an edited value is **repaired on read** — the package's control plane and its health checks depend on them.
+**A missing store or one that is not a JSON object stops the next start, not a running service.** The running service carries on with the values it last read and follows the file again once it is repaired. An action that saves to the store fails if it finds the store missing (usually `Configuration not found.`) or not a JSON object, instead of writing a new one. Delete World skips its save if the store goes missing after that check.
+
+- **A start** fails with `store.json is not valid JSON`, `store.json must contain a JSON object`, or `no store.json` in the log. StartOS repeats it until it succeeds. If the file breaks between the start's check of it and its read of the console password, the daemons wait for its repair, and the log shows `could not read store.json` for a missing one.
+- **Init** runs first at a container rebuild, an update, a restore and a restart of StartOS. If the store exists but is not a JSON object, init fails: repair the file, then rebuild the container. A failed update leaves the previous version installed: repair the file, then run the update again.
+- **A missing store** is made anew by init from the defaults, so rebuild the container. The new store selects `world`, has the default memory, and has no engines, seeds or console password. Init then raises the Set World Engine task for `world`. Worlds in `instances/` stay there: set the memory with Configure Server, give each world the engine it had, choose yours with Select World, and run Set Web Admin Password. The engine form opens at Vanilla, and with no engine stored, the package accepts that even for a modded world, which can break it.
+- **To repair the file** while the service is down, use SSH, because `attach` needs a running service: `/media/startos/data/package-data/volumes/minecraft/data/main/start9/store.json`. If a Set World Engine task is still open after the repair, rebuild the container: init ends the task when the selected world has an engine. If nothing is left to repair, write `{}` into the file, then rebuild the container or, after a failed update, run that update again. Init fills in the defaults, as for a missing store.
+
+**Within a JSON object, a field that is missing, or that the file model rejects, takes the model's default,** and the next init or saving action writes that default into the file. One malformed mod entry empties its world's mod list, and a rejected `loader`, `minecraftVersion` or `build` removes the world's whole engine, so stop the service and copy the file before you edit it.
+
+Three properties of `server.properties` are **pinned rather than merely defaulted**: RCON being enabled, the RCON port, and the server port. They are `z.literal(...).catch(...)`, so an edited value is **repaired on read** — the package's control plane and its health checks depend on them.
 
 The RCON password is generated once at install and lives in the same file. It is the credential the console, the `players` health check and every RCON-driven action authenticate with; it is never shown to the user and never needs to be.
 
-`server.properties` also holds everything the **Configure Server** action edits — game mode, difficulty, distances, PvP, whitelist enforcement, MOTD — with each field validated and range-checked on read, so a hand-edited nonsense value falls back to its default rather than failing the start.
+`server.properties` also holds every setting that the **Configure Server** action edits except the memory — game mode, difficulty, distances, PvP, MOTD — and the switch of **Manage Whitelist**, with each field validated on read, so a hand-edited value that the file model rejects falls back to its default rather than failing the start.
 
 The store holds memory, console credentials, `selectedWorld`, and `worlds`, each world's **engine** and optional generation seed keyed by its folder name. An engine is Vanilla; NeoForge or Fabric with a Minecraft version, an optional loader build and a mod list; or a modpack pinned to one Modrinth version or kept as a pack file, with its Minecraft release and loader. Startup reads the selected world and its engine together, then writes the fixed save directory and that world's seed to its `server.properties`. Selection never rewrites the previous server's launch file. Java is never stored. A world without an engine cannot be started.
+
+**nginx's configuration has no model.** The `rcon-proxy-config` oneshot writes `/etc/nginx/conf.d/default.conf` inside `rcon-proxy-sub` on every start, and again when the console's credentials change. The file is on no volume, so a hand edit lasts only until the next of those writes.
 
 ## Dependencies
 
@@ -117,24 +128,24 @@ A modded server reaches out to Modrinth at start to download its files, and to A
 
 Two interfaces, of very different kinds.
 
-| Interface      | Id                 | Type | Port  | Description                  |
-| -------------- | ------------------ | ---- | ----- | ---------------------------- |
-| RCON Web Admin | `web-admin`        | ui   | 8080  | The console, through nginx   |
-| Minecraft      | `minecraft-server` | p2p  | 25565 | What game clients connect to |
+| Interface        | Id                 | Type | Port  | Description                  |
+| ---------------- | ------------------ | ---- | ----- | ---------------------------- |
+| RCON Web Admin   | `web-admin`        | ui   | 8080  | The console, through nginx   |
+| Minecraft Server | `minecraft-server` | p2p  | 25565 | What game clients connect to |
 
 **The game port is bound raw** — no TLS, no proxy, and the external port is requested to match the internal one, because a Minecraft client dials the standard port unless the player types otherwise.
 
 **RCON is never exported.** The port exists inside the service's network namespace, where the console and the package's own code reach it over loopback; the package's TypeScript code also tries the container's own address if loopback fails. Minecraft binds RCON to every interface, so the `rcon-firewall` oneshot drops connections to it from outside the service before the server starts.
 
-Authentication is rcon-web-admin's own login form, not a gate added by StartOS — and since the console holds the RCON password, reaching it is full operator control of the server. **The address deliberately carries no `admin@` prefix**: folding the username into the URL is what the SDK would do by default, and Chromium-based browsers strip or refuse userinfo in a top-level navigation, which would break the launch link. The username is always `admin`, typed into the form.
+Authentication is rcon-web-admin's own login form, not a gate added by StartOS — and since the console holds the RCON password, reaching it is full operator control of the server. **The address deliberately carries no `admin@` prefix**: folding the username into the URL is what the SDK would do by default, and Chromium-based browsers strip or refuse userinfo in a top-level navigation, which would break the launch link. The package's account is `admin`, typed into the form.
 
 ## Installation and First-Run Flow
 
 Install seeds both files with defaults, gives the default world a Vanilla engine, generates the RCON password, and raises a `critical` task to set the console password.
 
-**The service cannot start until that password is set**, which is what keeps the console from ever coming up with an empty credential in front of an RCON socket.
+**A new installation cannot start until that password is set**, and the console itself refuses to start without one.
 
-The first start then generates the world. Ordering is explicit: the server waits for `rcon-firewall`, and for `ensure-jre` when the world needs a Java other than the bundled one; the console and the `players` check wait for the server, and nginx waits for the console. **A modded first start is much slower** — it installs the loader and downloads every mod before the port opens — so it carries a far longer grace period than vanilla.
+The first start then generates the world. Ordering is explicit: the server waits for `rcon-firewall`, and for `ensure-jre` when the world needs a Java other than the bundled one; the console and the `players` check wait for the server, and nginx waits for the console and for `rcon-proxy-config`, the oneshot that writes nginx's configuration. **A modded first start is much slower** — it installs the loader and downloads every mod before the port opens — so it carries a far longer grace period than vanilla.
 
 **Installing this package accepts Mojang's EULA on your behalf**; the server will not run otherwise.
 
@@ -150,7 +161,7 @@ The gameplay settings and the memory allocation.
 
 - **What it changes:** most of `server.properties`, plus the memory profile in the store.
 - **Cost:** the service restarts.
-- **Repeat safety:** idempotent, pre-filled from the current state. Memory offers three named profiles plus a custom pair, and a maximum below the minimum is rejected rather than saved.
+- **Repeat safety:** idempotent, pre-filled from the current state. If the action fails with `File update timed out after 5000ms`, the save took too long: `server.properties` may already hold the new settings, the memory is unchanged, and nothing has restarted. Run it again, and enter all your changes again. Memory offers three named profiles plus a custom pair, and a maximum below the minimum is rejected rather than saved.
 
 #### Mod Loader
 
@@ -173,8 +184,9 @@ Changes the engine of the configured world: Vanilla, NeoForge or Fabric with a M
 
 Generates the console password and shows it once.
 
+- **When to run it:** when the password is lost, or when someone else may know it. In the second case the action alone may not shut them out: an administrator can add accounts and copy the sign-in of others, and commands scheduled in a widget keep running. `instructions.md` says how to start the console over instead. That deletes `rcon-db/`, and the next start makes the folder anew.
 - **What it changes:** the password in the store.
-- **Cost:** the service restarts.
+- **Cost:** a running console and its proxy restart, which takes a few seconds and signs out `admin`. The Minecraft server keeps running, players stay connected, and the `players` check keeps its record of who left.
 - **Repeat safety:** each run generates a **new** password. It is never user-chosen. Once a password exists, the action asks for confirmation before replacing it.
 
 #### Manage Whitelist
@@ -197,7 +209,7 @@ Stores a new world's engine and optional seed, then selects it. Minecraft genera
 
 #### Set World Engine
 
-Gives an engine to a world that has none: a legacy or imported save, or an ungenerated configured world whose engine could not be migrated. A saved world needs a readable Minecraft release in `level.dat` and an engine on that release or newer. On update, the migration gives the configured world the compatible engine its old settings described, otherwise it waits for this action. Migration keeps uploaded packs and moves the direct-link cache to `start9/modpacks/legacy-direct.mrpack`. It adopts a hosted version only when the manifest matches the old source. If migration cannot verify a compatible engine, the old server's mods and overrides are retained outside the world's server folder; an adopted engine does not load them automatically.
+Gives an engine to a world that has none, such as a legacy or imported save, or an ungenerated configured world whose engine could not be migrated. A saved world needs a readable Minecraft release in `level.dat` and an engine on that release or newer. On update, the migration gives the configured world the compatible engine its old settings described, otherwise it waits for this action. Migration keeps uploaded packs and moves the direct-link cache to `start9/modpacks/legacy-direct.mrpack`. It adopts a hosted version only when the manifest matches the old source. If migration cannot verify a compatible engine, the old server's mods and overrides are retained outside the world's server folder; an adopted engine does not load them automatically.
 
 #### Select World
 
@@ -225,10 +237,10 @@ The time rows come from `time query`, whose replies depend on the Minecraft vers
 
 ## Tasks
 
-| Task                   | Severity   | Raised when                                     | Cleared when                                             |
-| ---------------------- | ---------- | ----------------------------------------------- | -------------------------------------------------------- |
-| Set Web Admin Password | `critical` | Install                                         | The action runs                                          |
-| Set World Engine       | `critical` | Init finds a configured world without an engine | It gets an engine, or a world with an engine is selected |
+| Task                   | Severity   | Raised when                                     | Cleared when                                                                         |
+| ---------------------- | ---------- | ----------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Set Web Admin Password | `critical` | Install                                         | The action runs                                                                      |
+| Set World Engine       | `critical` | Init finds a configured world without an engine | An action gives it an engine or selects another world, or init finds that it has one |
 
 `critical` blocks the service from starting and suspends the ordinary controls, so a fresh install shows the task and nothing else.
 
@@ -261,7 +273,7 @@ The modded grace period is ten times the vanilla one because a modded first star
 
 **The package's TypeScript code sends one RCON command at a time** (`startos/rcon.ts`): the `players` check and the actions share one queue. Minecraft keeps a single reply buffer for every RCON connection, and commands that overlap can get each other's replies. A sent command holds the queue even after its caller times out, until the late reply arrives, the server closes the connection, or five minutes have passed. A queued command that runs out of time waiting for its turn is never sent. Once sent, it gets its full reply timeout. The web console and the stop script's `rcon-cli stop` use connections of their own, so a command from either can still mix with one of the package's that is waiting for its reply. A player list followed by other text is normally read as a count without names. So is one that names more players than it counts. The `players` check holds one connection open, because the server logs two lines for each new one.
 
-**The `ensure-jre` oneshot has no check of its own.** While a Java is downloading, "Minecraft Server" reports _waiting_. If the update fails, the service logs the failure and starts on the cached runtime if one is available. Without a cache, the oneshot retries and the server waits for the selected Java. The `rcon-firewall` oneshot has no check either: if it fails, it runs again, and the server waits until it succeeds.
+**The `ensure-jre` oneshot has no check of its own.** While a Java is downloading, "Minecraft Server" reports _waiting_. If the update fails, the service logs the failure and starts on the cached runtime if one is available. Without a cache, the oneshot retries and the server waits for the selected Java. The `rcon-firewall` and `rcon-proxy-config` oneshots have no check either: each runs again if it fails. The server waits for `rcon-firewall`, and only nginx waits for `rcon-proxy-config`.
 
 **The checks do not monitor log or world health.** Look in the service logs for lag, corrupt regions, and save errors even when every check passes. A crash that ends the process fails the Minecraft Server check.
 
@@ -283,11 +295,11 @@ A restored instance comes back with the same worlds, console and RCON passwords,
 2. **The vanilla version is the package's**, not the user's — only the modded loaders and modpacks take a version.
 3. **A world cannot move to an older Minecraft, or to another loader or pack**; that takes a new world. Clients need the matching loader and Minecraft version plus the client-required mods or client pack; a NeoForge client also needs the server's NeoForge build.
 4. **Installing accepts the Mojang EULA** on your behalf.
-5. **The console has one account.** There is no per-user access to the admin interface, and it holds full RCON control.
+5. **The package manages one console account, `admin`**, which has full RCON control. The console's own **User Control Panel** can add accounts but not delete them; to remove an added account, stop the service and delete its entry from `rcon-db/users.json`. Every start of the console writes the `admin` account and the console's entry for this server anew, so a change made to either inside the console is lost, the server's **Assigned users** included. An account that lost the server that way may see "Maybe gone offline?" on its page.
 6. **Deleting a world requires stopping the service**, and cannot target the active world.
 7. **Individual mods come from Modrinth only**, by project slug. A whole pack can be uploaded as a `.mrpack`, which is the way to bring in a mod from anywhere else.
 8. **A backup disconnects every player.** StartOS stops the service for it, and starts it again afterwards if it was running.
-9. **`server.properties` is managed by the package.** The image's own environment-variable generation is disabled, so settings not exposed by an action must be edited in `start9/server.properties`; a world folder's copy is overwritten on start.
+9. **`server.properties` is managed by the package.** The image's own environment-variable generation is disabled, so for a setting that no action offers, edit `start9/server.properties`. On start, `main` merges that file into the world's own, where an edit to the same key is lost. The package sets `level-name`, `level-seed` and the three pinned properties itself.
 10. **A cached Java may be out of date while an update is unavailable.** The server checks again on the next start; there is no action to refresh or remove a runtime.
 
 ---
@@ -303,6 +315,7 @@ architectures:
 oneshots:
   - ensure-jre # when the engine's Java is not the bundled one; downloads it to start9/jre/<version>/
   - rcon-firewall # every start; drops RCON connections from outside the service
+  - rcon-proxy-config # every start, and when the console's credentials change; writes nginx's configuration
 subcontainers:
   - minecraft-server-sub # PATH leads with the downloaded Java when the engine needs one
   - rcon-sub # rcon-web-admin from a digest-pinned itzg/rcon, on Node.js, plus two frontend patches
@@ -310,12 +323,12 @@ subcontainers:
 volumes:
   main: /data # instances/<world>/ mounted at /data, start9/ at /data/start9; rcon-db/ into the console
 file_models:
-  - start9/server.properties # ini; read .once(); copied into instances/<world>/server.properties with level-name=world and the saved seed
+  - start9/server.properties # ini; read .once(); merged into instances/<world>/server.properties with level-name=world and the saved seed
   - start9/store.json # json; watch the selection, its engine and seed, memory and console credentials
 startos_managed_env_vars:
   - EULA
   - TYPE
-  - LEVEL # selected world for the image's installers
+  - LEVEL # always world, the save folder inside the selected world's own folder
   - VERSION
   - INIT_MEMORY
   - MAX_MEMORY
@@ -332,7 +345,7 @@ startos_managed_env_vars:
 dependencies: [] # modded starts need internet (Modrinth, and Adoptium for a Java not yet downloaded); uploaded packs can list remote downloads
 interfaces:
   web-admin: { type: ui, port: 8080 } # nginx in front of the console; console's own login
-  minecraft-server: { type: p2p, port: 25565 } # raw TCP, external port preserved
+  minecraft-server: { type: p2p, port: 25565 } # raw TCP and UDP, external port preserved
 actions:
   - configure-server
   - mod-loader
@@ -347,7 +360,7 @@ actions:
   - get-live-server-stats # only-running
 tasks:
   - { action: set-web-admin-password, severity: critical } # install only
-  - { action: set-world-engine, severity: critical } # while the configured world has no engine
+  - { action: set-world-engine, severity: critical } # raised by init when the configured world has no engine
 health_checks:
   - minecraft-server # game then RCON; 30s vanilla / 300s NeoForge or Fabric / 900s modpack
   - players # `list uuids` over RCON; after three polls in a row without a player list: failure if the last got no answer, disabled if its reply was unreadable
