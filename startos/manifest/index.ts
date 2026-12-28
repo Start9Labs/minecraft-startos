@@ -20,7 +20,7 @@ export const manifest = setupManifest({
         dockerBuild: {
           buildArgs: {
             IMAGE:
-              'itzg/minecraft-server:java25@sha256:02421f88a3311e2906bf433ba1c883beb62961a997caaa0fb503855f047dd243',
+              'itzg/minecraft-server:java25@sha256:4f89881b79a977bd64c1eb1a432bdd709a6218c024c4d89a1c9251018bab948e',
           },
         },
       },
