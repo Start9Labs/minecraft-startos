@@ -11,7 +11,6 @@ import {
 } from '../../fileModels/store.json'
 import { i18n } from '../../i18n'
 import {
-  addsFabricApi,
   describeMods,
   fabricApiUrl,
   isDefaultVersion,
@@ -24,14 +23,14 @@ import {
 } from '../../modrinthMods'
 import { sdk } from '../../sdk'
 import { plainText } from '../../utils'
-import { chooseModsId, worldExists } from '../../worlds'
+import { chooseModsId } from '../../worlds'
 import {
   changedMeanwhile,
   installableMods,
   notBlank,
-  refuseOtherWorld,
+  refuseStaleWorldForm,
   saveResult,
-  worldField,
+  worldEngineField,
 } from '../engineForm'
 
 const { InputSpec, List, Value, Variants } = sdk
@@ -219,21 +218,15 @@ const otherMods = Value.list(
 const inputSpec = async () => {
   const target = moddedWorld(await storeJson.read().once())
   if (typeof target === 'string') throw new Error(target)
-  const { world, engine } = target
+  const { engine } = target
   const mods = engine.mods ?? []
   const names = mods.map((mod) => mod.slug)
-  const [projects, popular, hasSave] = await Promise.all([
+  const [projects, popular] = await Promise.all([
     describeMods(names),
     popularMods(engine.loader, engine.minecraftVersion, names),
-    worldExists(world),
   ])
 
-  const installed = mods.map((mod): ModSwitch => {
-    const { slug, version } = mod
-    // The server gets Fabric API for the other mods without an entry too.
-    const stays =
-      isFabricApi(mod) &&
-      addsFabricApi({ ...engine, mods: mods.filter((other) => other !== mod) })
+  const installed = mods.map(({ slug, version }): ModSwitch => {
     const project = projects?.get(slug)
     const title = project?.title ?? slug
     const missing = projects && !project
@@ -246,23 +239,11 @@ const inputSpec = async () => {
       players:
         project?.server_side === 'unsupported' ? 'only' : project?.client_side,
       on: true,
-      note:
-        [
-          savedVersion(version),
-          stays &&
-            i18n(
-              'The server installs it for the other mods even when it is off.',
-            ),
-        ]
-          .filter(Boolean)
-          .join(' ') || null,
-      warning:
-        hasSave && !stays
-          ? i18n(
-              'If you remove **${mod}**, any blocks and items it added disappear for good from every part of the world that loads while it is gone. Adding the mod again does not bring them back. If you may want them back, cancel this and make a backup first.',
-              { mod: plainText(title) },
-            )
-          : null,
+      note: savedVersion(version),
+      warning: i18n(
+        'If you remove **${mod}**, any blocks and items it added disappear for good from every part of the world that loads while it is gone. Adding the mod again does not bring them back. If you may want them back, cancel this and make a backup first.',
+        { mod: plainText(title) },
+      ),
     }
   })
   const popularIn = (group: ModGroup): ModSwitch[] =>
@@ -280,7 +261,7 @@ const inputSpec = async () => {
   const somePopular = modGroups.some((group) => popularIn(group).length)
 
   return InputSpec.of({
-    world: worldField(world),
+    target: worldEngineField(target),
     installed: switchGroup(
       i18n('On This World (${count})', { count: mods.length }),
       i18n(
@@ -353,23 +334,24 @@ export const chooseMods = sdk.Action.withInput(
           url: `https://modrinth.com/discover/mods?${search}`,
         },
       )
-      const pin = i18n(
-        '**This world is pinned to ${loader} ${build}.** A suggested mod, or one that it requires, can need a newer version, and then the server does not start. In that case, switch the mod off or change the version under Mod Loader.',
-        { loader: loaderName(loader), build: plainText(build) },
-      )
-      const noFabricApi =
-        loader === 'fabric' && !target.engine.mods?.some(isFabricApi)
-          ? ` ${i18n(
-              'The package also does not add Fabric API to this world by itself. If a mod needs it, add [Fabric API](${url}) under Other Mods.',
-              { url: fabricApiUrl },
-            )}`
-          : ''
-      return {
-        warning: isPinned(loader, build)
-          ? `${about}\n\n${pin}${noFabricApi}`
-          : about,
-        visibility: 'enabled' as const,
+      const warning = [about]
+      if (isPinned(loader, build)) {
+        warning.push(
+          i18n(
+            '**This world is pinned to ${loader} ${build}.** A suggested mod, or one that it requires, can need a newer version, and then the server does not start. In that case, switch the mod off or change the version under Mod Loader.',
+            { loader: loaderName(loader), build: plainText(build) },
+          ),
+        )
       }
+      if (loader === 'fabric' && !target.engine.mods?.some(isFabricApi)) {
+        warning.push(
+          i18n(
+            'Some Fabric mods need [Fabric API](${url}) without declaring it. If a mod needs it and the server does not install it, add it under Other Mods.',
+            { url: fabricApiUrl },
+          ),
+        )
+      }
+      return { warning: warning.join('\n\n'), visibility: 'enabled' as const }
     })
     return {
       name: i18n('Choose Mods'),
@@ -385,18 +367,14 @@ export const chooseMods = sdk.Action.withInput(
   inputSpec,
   async () => undefined,
   async ({ effects, input }) => {
-    const { world } = input
     const target = moddedWorld(await storeJson.read().once())
     if (typeof target === 'string') throw new Error(target)
-    refuseOtherWorld(world, target.world)
-    const { engine } = target
+    refuseStaleWorldForm(input.target, target)
+    const { world, engine } = target
 
     const kept = (engine.mods ?? []).filter(
       (mod) => input.installed[mod.slug] !== false,
     )
-    // The first entry for a mod decides its place, and the last one its version.
-    // A mod that is on the world already can still be a popular one here, if it
-    // was added after this form was opened. Its switch must not undo a version.
     const wanted = [
       ...kept,
       ...modGroups.flatMap((group) =>
@@ -404,7 +382,6 @@ export const chooseMods = sdk.Action.withInput(
           .filter((slug) => input[group][slug])
           .map((slug): ModEntry => ({ slug })),
       ),
-      ...kept,
       ...input.otherMods.flatMap(({ mod, version }) => {
         const named = parseModAddress(mod ?? '')
         if (!named) return []

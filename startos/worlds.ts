@@ -247,7 +247,6 @@ const forgeManifest = z
     loaderBuild: forgeVersion,
   }))
 const manifests = {
-  vanilla: z.object({ minecraftVersion: nonEmptyString }),
   fabric: z
     .object({
       origin: z.object({ game: nonEmptyString, loader: nonEmptyString }),
@@ -271,24 +270,17 @@ export type InstalledLoader = keyof typeof manifests
 export const isInstalledLoader = (loader: string): loader is InstalledLoader =>
   Object.hasOwn(manifests, loader)
 
-/**
- * What the image last installed in a world's folder for this loader. It writes
- * the file before the server opens the world. Null without the file, and
- * nothing in the result if it can't be read.
- */
+/** Installed version details, not evidence of which loader opened the save. */
 export const readInstallation = async (
   world: string,
   loader: InstalledLoader,
 ): Promise<{ minecraftVersion?: string; loaderBuild?: string } | null> => {
-  const name = `.${loader}-manifest.json`
-  if (!(await pathExists(access(`${getInstancePath(world)}/${name}`)))) {
-    return null
-  }
+  const text = await readInstanceText(world, `.${loader}-manifest.json`)
+  if (!text) return null
   try {
-    const manifest = JSON.parse((await readInstanceText(world, name)) ?? '')
-    return manifests[loader].safeParse(manifest).data ?? {}
+    return manifests[loader].safeParse(JSON.parse(text)).data ?? null
   } catch {
-    return {}
+    return null
   }
 }
 

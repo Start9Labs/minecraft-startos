@@ -17,7 +17,7 @@ import {
   legacyNeoForgeMinecraftVersion,
   neoforgeBuildMinecraftVersion,
 } from './minecraftVersions'
-import { readInstallation, worldExists, worldMinecraftVersion } from './worlds'
+import { worldExists, worldMinecraftVersion } from './worlds'
 
 export const loaderName = (loader: ModLoader | 'forge' | 'quilt'): string =>
   ({
@@ -155,11 +155,16 @@ export const engineBootError = async (world: string, engine: Engine) =>
       )
     : null)
 
-/**
- * A staged world may change lineage; a generated world may only gain its first
- * loader. Except for a modpack, a stored engine counts only once the image has
- * installed it: until then, the server has not opened the world on it.
- */
+/** The previous engine to retain until a saved world's next start. */
+export const stagedEngineBase = (current: Engine | null, next: Engine) =>
+  current &&
+  next.loader !== 'modpack' &&
+  (!sameLineage(current, next) ||
+    isOlder(engineMinecraftVersion(current), engineMinecraftVersion(next)))
+    ? current
+    : undefined
+
+/** A saved world may only gain its first loader or advance within its lineage. */
 export const engineChangeError = async (
   world: string,
   current: Engine | null,
@@ -170,32 +175,18 @@ export const engineChangeError = async (
   if (invalid) return invalid
   if (!hasSave) return null
   const target = engineMinecraftVersion(next)
-  const saved = await worldMinecraftVersion(world)
-  const savedError = savedVersionError(world, target, saved)
-  if (savedError || !current) return savedError
-  const installed =
-    current.loader === 'modpack'
-      ? {}
-      : await readInstallation(world, current.loader)
-  if (!installed) return null
-  // Before 26.4:1, all worlds shared one server folder, and the update left its
-  // files with the selected one. So an installation can be from another server
-  // than the one that last saved this world: it is, if its version is older than
-  // the save's. If its version is newer than the stored one, the stored one counts,
-  // but the loader still does: this world may have run on it too.
-  const stored = engineMinecraftVersion(current)
-  const { minecraftVersion } = installed
-  if (saved && minecraftVersion && isOlder(minecraftVersion, saved)) return null
-  // level.dat alone is not enough: an old server, such as Minecraft 1.15.2, can
-  // change land before it names its version there.
-  const error = downgradeError(
+  const error = savedVersionError(
     world,
     target,
-    minecraftVersion && !isOlder(stored, minecraftVersion)
-      ? minecraftVersion
-      : stored,
+    await worldMinecraftVersion(world),
   )
-  if (error) return error
+  if (error || !current) return error
+  const downgrade = downgradeError(
+    world,
+    target,
+    engineMinecraftVersion(current),
+  )
+  if (downgrade) return downgrade
   if (current.loader !== 'vanilla' && !sameLineage(current, next)) {
     return i18n(
       'The world "${world}" is on ${current}. Moving it to ${next} can break it; use Create World to start a world on ${next}.',

@@ -7,9 +7,9 @@ import {
   engineField,
   engineToInput,
   listMinecraftVersions,
-  refuseOtherWorld,
+  refuseStaleWorldForm,
   saveWorldEngine,
-  worldField,
+  worldEngineField,
 } from '../engineForm'
 
 const readForm = async () => {
@@ -32,7 +32,7 @@ export const modLoader = sdk.Action.withInput(
       "Change the configured world's mod loader or Minecraft version",
     ),
     warning: i18n(
-      'A saved world cannot move to an older Minecraft version, back to Vanilla, or from one mod loader or modpack to another. For any of those, start a new world with Create World. Until the first start on a new loader or version, you can still change that, except for a modpack. If the world has no save yet, a change of loader or modpack sets its setup files aside.\n\nSaving a change restarts a running server. If the world is not on NeoForge or Fabric yet and you choose one of them, the server stops instead until you have run Choose Mods.\n\nA mod without a release for the new Minecraft version gets its newest beta or alpha, unless you chose a version for it under Choose Mods. If a mod has no matching build, the change is refused.\n\nPlayers must run the same Minecraft version, and usually need the same loader or modpack too. A modded server also needs more memory: choose Standard or High under Configure Server.',
+      'A saved world cannot move to an older Minecraft version, back to Vanilla, or from one mod loader or modpack to another. For any of those, start a new world with Create World. You can undo a staged loader or version change before the package tries to start it, except for a modpack. If the world has no save yet, a change of loader or modpack sets its setup files aside.\n\nSaving a change restarts a running server. If the world is not on NeoForge or Fabric yet and you choose one of them, the server stops instead until you have run Choose Mods.\n\nA mod without a release for the new Minecraft version gets its newest beta or alpha, unless you chose a version for it under Choose Mods. If a mod has no matching build, the change is refused.\n\nPlayers must run the same Minecraft version, and usually need the same loader or modpack too. A modded server also needs more memory: choose Standard or High under Configure Server.',
     ),
     allowedStatuses: 'any',
     group: i18n('Setup'),
@@ -43,7 +43,7 @@ export const modLoader = sdk.Action.withInput(
     opened.set(effects, form)
     const { world, engine, versions } = await form
     return sdk.InputSpec.of({
-      world: worldField(world),
+      target: worldEngineField({ world, engine }),
       loader: await engineField(effects, versions, engine),
     })
   },
@@ -55,8 +55,11 @@ export const modLoader = sdk.Action.withInput(
     const store = await storeJson.read().once()
     if (!store) throw new Error(i18n('Configuration not found.'))
     const world = store.selectedWorld
-    refuseOtherWorld(input.world, world)
     const current = worldSettings(store, world)
+    refuseStaleWorldForm(input.target, {
+      world,
+      engine: current?.engine ?? null,
+    })
     if (!current?.engine) throw new Error(noEngineYet(world))
     return saveWorldEngine(effects, world, input.loader, current)
   },

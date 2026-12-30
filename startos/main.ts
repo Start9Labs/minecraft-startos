@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { T } from '@start9labs/start-sdk'
+import { type T, utils } from '@start9labs/start-sdk'
 import { serverProperties } from './fileModels/server.properties'
 import {
   awaitsMods,
@@ -11,10 +11,10 @@ import {
 } from './engines'
 import {
   bundledJavaVersion,
+  type Engine,
   type StoreConfig,
   storeJson,
   watchStore,
-  type WorldSettings,
   worldSettings,
 } from './fileModels/store.json'
 import { i18n } from './i18n'
@@ -110,8 +110,7 @@ server {
 `.trimStart()
 
 /** The engine to start a world on. Throws when the world can't start. */
-const engineToStart = async (world: string, settings: WorldSettings | null) => {
-  const engine = settings?.engine
+const engineToStart = async (world: string, engine: Engine | null) => {
   if (!engine) {
     throw new Error(
       i18n(
@@ -129,23 +128,49 @@ const engineToStart = async (world: string, settings: WorldSettings | null) => {
   return engine
 }
 
+/** Retires rollback before the daemon can modify the save. */
+const commitStagedEngine = (effects: T.Effects, world: string, engine: Engine) =>
+  storeJson.update(effects, (store) => {
+    const settings = worldSettings(store, world)
+    if (
+      !store ||
+      store.selectedWorld !== world ||
+      !utils.deepEqual(settings?.engine, engine)
+    ) {
+      throw new Error('Configured engine changed during startup')
+    }
+    if (!settings?.stagedFrom) return null
+    return {
+      ...store,
+      worlds: {
+        ...store.worlds,
+        [world]: { ...settings, stagedFrom: undefined },
+      },
+    }
+  })
+
 const minecraftDaemons = async (effects: T.Effects) => {
   console.log('Starting Minecraft!')
 
   // Read and checked before it is watched: StartOS repeats a start that fails,
   // and each attempt would leave a watch behind.
-  const read = (config: StoreConfig) => ({
-    memory: config.memory,
-    world: config.selectedWorld,
-    settings: worldSettings(config, config.selectedWorld),
-  })
+  const read = (config: StoreConfig) => {
+    const world = config.selectedWorld
+    const settings = worldSettings(config, world)
+    return {
+      memory: config.memory,
+      world,
+      engine: settings?.engine ?? null,
+      seed: settings?.seed,
+    }
+  }
   const first = await storeJson.read(read).once()
   if (!first) throw new Error('no store.json')
-  await engineToStart(first.world, first.settings)
+  await engineToStart(first.world, first.engine)
   const store = await watchStore(effects, read)
   if (!store) throw new Error('no store.json')
-  const { world, settings } = store
-  const engine = await engineToStart(world, settings)
+  const { world, seed } = store
+  const engine = await engineToStart(world, store.engine)
 
   const props = await serverProperties.read().once()
   if (!props) throw new Error('no server.properties')
@@ -159,7 +184,7 @@ const minecraftDaemons = async (effects: T.Effects) => {
     .merge(effects, {
       ...props,
       'level-name': instanceSaveFolder,
-      'level-seed': settings?.seed ?? '',
+      'level-seed': seed ?? '',
     })
 
   const isModpack = engine.loader === 'modpack'
@@ -239,6 +264,7 @@ const minecraftDaemons = async (effects: T.Effects) => {
         : minecraftHealthGracePeriod,
   )
   const playerWatch = new PlayerWatch(effects)
+  await commitStagedEngine(effects, world, engine)
 
   // New console credentials re-run only this builder, which restarts the
   // console and its proxy. Everything the Minecraft daemon uses is read above,

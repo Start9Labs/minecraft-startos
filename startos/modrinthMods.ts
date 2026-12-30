@@ -1,5 +1,4 @@
 import { utils, z } from '@start9labs/start-sdk'
-import { isPinned } from './engines'
 import type {
   ModdedEngine,
   ModEntry,
@@ -85,28 +84,17 @@ export const isDefaultVersion = (version: string | undefined) =>
 export const isFabricApi = (mod: ModEntry) => fabricApi.test(mod.slug)
 
 /**
- * Whether the server also gets Fabric API, which some mods need without saying
- * so on Modrinth. A pinned Fabric Loader can be too old for the newest one.
- */
-export const addsFabricApi = ({ loader, build, mods = [] }: ModdedEngine) =>
-  loader === 'fabric' &&
-  !isPinned(loader, build) &&
-  mods.some((mod) => mod.slug) &&
-  !mods.some(isFabricApi)
-
-/**
  * The settings for the image's installer (mc-image-helper's modrinth command).
  * It exits when it can't resolve a mod, or one that the mod requires, and the
  * server then restarts forever. The lookups below pick each build as it does
  * with these settings; recheck them against it when the image is bumped.
+ * Only user-selected projects can override dependency pins.
  */
 export const modrinthEnv = (engine: ModdedEngine) => {
   const projects = (engine.mods ?? []).map((mod) => {
     const version = versionOf(mod)
     return version ? `${mod.slug}:${version}` : mod.slug
   })
-  // With the question mark, the installer goes on when it has no build.
-  if (addsFabricApi(engine)) projects.push('fabric-api?')
   return {
     MODRINTH_PROJECTS: projects.join(','),
     MODRINTH_DOWNLOAD_DEPENDENCIES: 'required',
@@ -114,23 +102,13 @@ export const modrinthEnv = (engine: ModdedEngine) => {
   }
 }
 
-/**
- * The mods as a list for versions before 26.4.1:4. Those add no Fabric API, and
- * take only a release where nothing else is said. That stays so for a version
- * with a `*` and for a mod that a listed one requires, because a better entry
- * for them would take a lookup on Modrinth.
- */
+/** Makes the default explicit for older releases that default to release-only. */
 export const spelledOutMods = (engine: ModdedEngine) =>
-  engine.mods && [
-    ...engine.mods.map((mod) =>
-      versionOf(mod) || !plainName.test(mod.slug)
-        ? mod
-        : { ...mod, version: defaultVersion },
-    ),
-    ...(addsFabricApi(engine)
-      ? [{ slug: 'fabric-api', version: defaultVersion }]
-      : []),
-  ]
+  engine.mods?.map((mod) =>
+    versionOf(mod) || !plainName.test(mod.slug)
+      ? mod
+      : { ...mod, version: defaultVersion },
+  )
 
 const matchesVersionPattern = (candidate: string, pattern: string): boolean => {
   const [first, ...parts] = pattern.split('*')

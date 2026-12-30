@@ -95,6 +95,8 @@ export type ModpackSource = z.infer<typeof modpackSourceSchema>
 
 const worldSettingsSchema = z.looseObject({
   engine: engineSchema.nullable().catch(null),
+  // Missing unless the package staged a change it has not started.
+  stagedFrom: engineSchema.optional().catch(undefined),
   // Creation intent, not the seed observed in a generated save.
   seed: z.string().optional().catch(undefined),
 })

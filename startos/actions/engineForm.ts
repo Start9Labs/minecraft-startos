@@ -18,9 +18,9 @@ import {
   describeEngine,
   engineChangeError,
   enginePackPath,
-  isPinned,
   loaderName,
   sameLineage,
+  stagedEngineBase,
   takesMods,
 } from '../engines'
 import {
@@ -28,7 +28,7 @@ import {
   releaseName,
   supportedMinecraftVersions,
 } from '../minecraftVersions'
-import { checkMods, fabricApiUrl, isFabricApi, notMods } from '../modrinthMods'
+import { checkMods, notMods } from '../modrinthMods'
 import {
   maximumUploadBytes,
   pinnedPackUrl,
@@ -59,20 +59,23 @@ export const listMinecraftVersions = async (): Promise<MinecraftVersions> => {
   return { neoforge, fabric }
 }
 
-/**
- * The world that a form is for. The parser fills it in, so that the save knows
- * it whatever the caller sends.
- */
-export const worldField = (world: string) =>
+type WorldEngineTarget = { world: string; engine: Engine | null }
+
+/** The selected engine at form open, independent of submitted values. */
+export const worldEngineField = (target: WorldEngineTarget) =>
   Value.hidden(
     z
       .any()
       .optional()
-      .transform(() => world),
+      .transform(() => target),
   )
 
-export const refuseOtherWorld = (world: string, configured: string) => {
-  if (world !== configured) {
+export const refuseStaleWorldForm = (
+  opened: WorldEngineTarget,
+  configured: WorldEngineTarget,
+) => {
+  const { world, engine } = opened
+  if (world !== configured.world) {
     throw new Error(
       i18n(
         'This form was for the world "${world}", which is no longer the configured one, so nothing was saved. Open the form again.',
@@ -80,6 +83,7 @@ export const refuseOtherWorld = (world: string, configured: string) => {
       ),
     )
   }
+  if (!utils.deepEqual(engine, configured.engine)) throw changedMeanwhile()
 }
 
 // The list is newest first; each loader opens on the saved version, or on its
@@ -144,12 +148,6 @@ const loaderVersionField = (loader: StandaloneModLoader) => {
     spec: InputSpec.of({
       build: Value.text({
         name: i18n('Build'),
-        footnote:
-          loader === 'fabric'
-            ? i18n(
-                'The newest Fabric API can need a newer loader than the one you pin, so the package does not add it by itself then. If a mod needs it, add it under Choose Mods. If the server does not start because the loader is too old, choose a newer version or Latest release.',
-              )
-            : null,
         required: true,
         default: null,
         placeholder: loader === 'neoforge' ? '26.3.0.119' : '0.20.1',
@@ -563,12 +561,9 @@ export const installableMods = async (
 export const changedMeanwhile = () =>
   new Error(
     i18n(
-      'The settings were changed during the save, so nothing was saved. Open the form again.',
+      'The settings changed after this form opened, so nothing was saved. Open the form again.',
     ),
   )
-
-const pinsFabric = (engine: Engine | null) =>
-  engine?.loader === 'fabric' && isPinned(engine.loader, engine.build)
 
 /**
  * Saves a compatible engine without replacing its predecessor on rejection.
@@ -582,7 +577,8 @@ export const saveWorldEngine = async (
   current: WorldSettings,
   selected = true,
 ) => {
-  const { engine: previous } = current
+  const { engine: previous, stagedFrom } = current
+  const baseline = stagedFrom ?? previous
   const engine = await engineFromInput(choice, previous)
   const notes: string[] = []
   if (takesMods(engine)) {
@@ -590,7 +586,7 @@ export const saveWorldEngine = async (
     // layout lock, which re-checks the rules below.
     const ruleError = await engineChangeError(
       world,
-      previous,
+      baseline,
       engine,
       await worldExists(world),
     )
@@ -614,18 +610,6 @@ export const saveWorldEngine = async (
     } else if (engine.mods && engine.build !== previous?.build) {
       refuseNotMods(await notMods(engine.mods))
     }
-    if (engine.mods?.length && pinsFabric(engine) && !pinsFabric(previous)) {
-      const notAdded = i18n(
-        'With a pinned version, the package does not add Fabric API by itself. If a mod needs it, add [Fabric API](${url}) under Choose Mods.',
-        { url: fabricApiUrl },
-      )
-      const tooOld = i18n(
-        'If the server does not start because the loader is too old for Fabric API or a mod, choose a newer version or Latest release under Mod Loader.',
-      )
-      notes.push(
-        engine.mods.some(isFabricApi) ? tooOld : `${notAdded} ${tooOld}`,
-      )
-    }
   }
   const previousFile = enginePackPath(previous)
   const nextFile = enginePackPath(engine)
@@ -636,7 +620,7 @@ export const saveWorldEngine = async (
   await changeWorldLayout(async () => {
     try {
       const hasSave = await worldExists(world)
-      const error = await engineChangeError(world, previous, engine, hasSave)
+      const error = await engineChangeError(world, baseline, engine, hasSave)
       if (error) throw new Error(error)
       const held = awaitsMods(previous)
       if (previous && !hasSave && !(await worldLayoutStopped(effects, held))) {
@@ -652,12 +636,21 @@ export const saveWorldEngine = async (
         const stored = worldSettings(store, world)
         const saved = stored?.engine ?? null
         // The checks above were for a change from the engine that was read.
-        if (!utils.deepEqual(saved, previous)) throw changedMeanwhile()
+        if (
+          !utils.deepEqual(saved, previous) ||
+          !utils.deepEqual(stored?.stagedFrom, stagedFrom)
+        ) {
+          throw changedMeanwhile()
+        }
         // After the last check, so that a refusal leaves the folder in place.
         if (previous && !hasSave && !sameLineage(previous, engine)) {
           await setAsideInstance(world)
         }
-        const settings: WorldSettings = { ...(stored ?? current), engine }
+        const settings: WorldSettings = {
+          ...(stored ?? current),
+          engine,
+          stagedFrom: hasSave ? stagedEngineBase(baseline, engine) : undefined,
+        }
         return { ...store, worlds: { ...store.worlds, [world]: settings } }
       })
     } catch (error) {
