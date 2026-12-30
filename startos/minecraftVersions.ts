@@ -7,11 +7,20 @@ export const legacyNeoForgeMinecraftVersion = '1.20.1'
 const fabricGameVersions = z.array(
   z.object({ version: z.string().min(1), stable: z.boolean() }),
 )
-const neoForgeBuilds = z.object({ versions: z.array(z.string()) })
+const fabricLoaderBuilds = z.array(
+  z.object({ loader: z.object({ version: z.string(), stable: z.boolean() }) }),
+)
+// NeoForge always has builds, so an empty list is a fault, not an answer.
+const neoForgeBuilds = z.object({ versions: z.array(z.string()).min(1) })
 
-const fetchJson = async (url: string): Promise<unknown> => {
+const fetchJson = async (
+  url: string,
+  acceptedError?: number,
+): Promise<unknown> => {
   const res = await fetch(url, { signal: AbortSignal.timeout(lookupTimeoutMs) })
-  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`)
+  if (!res.ok && res.status !== acceptedError) {
+    throw new Error(`${url}: HTTP ${res.status}`)
+  }
   return res.json()
 }
 
@@ -30,14 +39,20 @@ export const neoforgeMinecraftVersion = (build: string): string | null => {
   return patch === '0' ? `${major}.${minor}` : `${major}.${minor}.${patch}`
 }
 
-const neoforgeVersions = async (): Promise<string[]> => {
+const listNeoForgeBuilds = async (
+  artifact: 'neoforge' | 'forge',
+): Promise<string[]> => {
   const body = neoForgeBuilds.parse(
     await fetchJson(
-      'https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge',
+      `https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/${artifact}`,
     ),
   )
+  return body.versions
+}
+
+const neoforgeVersions = async (): Promise<string[]> => {
   const versions = new Set([legacyNeoForgeMinecraftVersion])
-  for (const build of body.versions) {
+  for (const build of await listNeoForgeBuilds('neoforge')) {
     const mc = neoforgeMinecraftVersion(build)
     if (mc) versions.add(mc)
   }
@@ -59,6 +74,10 @@ export const supportedMinecraftVersions = async (
     return null
   }
 }
+
+/** A release as Minecraft names it. For NeoForge, the installer also takes 26.3.0 for 26.3. */
+export const releaseName = (version: string): string =>
+  version.trim().replace(/^(\d+\.\d+)\.0$/, '$1')
 
 const releaseParts = (version: string): number[] | null => {
   const trimmed = version.trim()
@@ -87,6 +106,10 @@ export const compareMinecraftVersions = (
   return left && right ? compareReleaseParts(left, right) : null
 }
 
+/** Whether a version is older; false when either is not a release number. */
+export const isOlder = (version: string, than: string): boolean =>
+  compareMinecraftVersions(version, than) === -1
+
 // Mojang's javaVersion.majorVersion floors; Java 17 also runs 1.17's Java 16.
 const javaFloors: [number[], JavaVersion][] = [
   [[26], 'java25'],
@@ -109,3 +132,102 @@ export const neoforgeBuildMinecraftVersion = (
   build: string | undefined,
 ): string | null =>
   build ? neoforgeMinecraftVersion(build.trim().split('-', 1)[0]) : null
+
+// The image's installer (mc-image-helper) exits when it can't resolve the
+// loader build, so the server would restart forever. These lookups mirror how
+// it resolves one; recheck them against its resolvers when the image is bumped.
+
+type LoaderBuildProblem =
+  | 'no-builds'
+  | 'only-betas'
+  | 'no-betas'
+  | 'no-such-build'
+  | 'not-checked'
+
+// The installer takes only #.#.# builds, and Fabric has no unattended server
+// launcher for those older than 0.12.
+const isInstallableFabricBuild = (build: string): boolean =>
+  /^\d+(\.\d+){2}$/.test(build) &&
+  compareReleaseParts(build.split('.').map(Number), [0, 12]) >= 0
+
+const fabricBuildProblem = async (
+  minecraftVersion: string,
+  build: string,
+): Promise<LoaderBuildProblem | null> => {
+  // For a Minecraft version it lacks, Fabric answers HTTP 400 and an empty list.
+  const builds = fabricLoaderBuilds.parse(
+    await fetchJson(
+      `https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(minecraftVersion)}`,
+      400,
+    ),
+  )
+  if (!builds.length) return 'no-builds'
+  const found = builds.some(({ loader }) =>
+    build === 'latest'
+      ? loader.stable
+      : loader.version === build && isInstallableFabricBuild(build),
+  )
+  return found ? null : 'no-such-build'
+}
+
+const legacyNeoForgeBuildProblem = async (
+  build: string,
+): Promise<LoaderBuildProblem | null> => {
+  const prefix = `${legacyNeoForgeMinecraftVersion}-`
+  const builds = (await listNeoForgeBuilds('forge')).filter((v) =>
+    v.startsWith(prefix),
+  )
+  if (!builds.length) return 'no-builds'
+  if (build === 'beta') return 'no-betas'
+  return build === 'latest' || builds.includes(prefix + build)
+    ? null
+    : 'no-such-build'
+}
+
+const neoForgeBuildProblem = async (
+  minecraftVersion: string,
+  build: string,
+): Promise<LoaderBuildProblem | null> => {
+  // Plain and -beta builds count; any other qualifier, such as -alpha, does not.
+  const builds = (await listNeoForgeBuilds('neoforge'))
+    .map((v) => ({
+      number: v.replace(/-beta$/, ''),
+      beta: v.endsWith('-beta'),
+    }))
+    .filter(
+      ({ number }) => neoforgeMinecraftVersion(number) === minecraftVersion,
+    )
+  if (!builds.length) return 'no-builds'
+  if (build === 'latest') {
+    return builds.some(({ beta }) => !beta) ? null : 'only-betas'
+  }
+  if (build === 'beta') {
+    return builds.some(({ beta }) => beta) ? null : 'no-betas'
+  }
+  const wanted = build.replace(/-beta$/, '')
+  return builds.some(({ number }) => number === wanted) ? null : 'no-such-build'
+}
+
+/**
+ * Why the installer could not resolve this loader build for the Minecraft
+ * version, or the newest release when none is named. Null when it could, and
+ * `not-checked` when the lookup fails.
+ */
+export const loaderBuildProblem = async (
+  loader: StandaloneModLoader,
+  minecraftVersion: string,
+  build: string | undefined,
+): Promise<LoaderBuildProblem | null> => {
+  const wanted = build?.toLowerCase() || 'latest'
+  try {
+    if (loader === 'fabric') {
+      return await fabricBuildProblem(minecraftVersion, wanted)
+    }
+    return minecraftVersion === legacyNeoForgeMinecraftVersion
+      ? await legacyNeoForgeBuildProblem(wanted)
+      : await neoForgeBuildProblem(minecraftVersion, wanted)
+  } catch (e) {
+    console.warn(`Could not check builds for ${loader}:`, e)
+    return 'not-checked'
+  }
+}

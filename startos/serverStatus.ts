@@ -1,6 +1,10 @@
-import { readFile } from 'node:fs/promises'
-import { z, type healthFns, type T } from '@start9labs/start-sdk'
-import { engineJava, engineMinecraftVersion, loaderName } from './engines'
+import type { healthFns, T } from '@start9labs/start-sdk'
+import {
+  engineJava,
+  engineMinecraftVersion,
+  isPinned,
+  loaderName,
+} from './engines'
 import {
   type Engine,
   type JavaVersion,
@@ -9,36 +13,13 @@ import {
 import { i18n } from './i18n'
 import { connectToRcon, RconQueueBusyError, type RconConnection } from './rcon'
 import { sdk } from './sdk'
-import { instanceSubpath } from './worlds'
+import {
+  type InstalledLoader,
+  isInstalledLoader,
+  readInstallation,
+  readInstanceText,
+} from './worlds'
 import { gamePort, rconPort } from './utils'
-
-const nonEmptyString = z.string().min(1)
-const forgeManifest = z
-  .object({ minecraftVersion: nonEmptyString, forgeVersion: nonEmptyString })
-  .transform(({ minecraftVersion, forgeVersion }) => ({
-    minecraftVersion,
-    loaderBuild: forgeVersion,
-  }))
-const loaderManifests = {
-  fabric: z
-    .object({
-      origin: z.object({ game: nonEmptyString, loader: nonEmptyString }),
-    })
-    .transform(({ origin }) => ({
-      minecraftVersion: origin.game,
-      loaderBuild: origin.loader,
-    })),
-  neoforge: forgeManifest,
-  forge: forgeManifest,
-  quilt: z
-    .object({ minecraftVersion: nonEmptyString, loaderVersion: nonEmptyString })
-    .transform(({ minecraftVersion, loaderVersion }) => ({
-      minecraftVersion,
-      loaderBuild: loaderVersion,
-    })),
-}
-
-type InstalledLoader = keyof typeof loaderManifests
 
 type ServerStatus = {
   minecraftVersion?: string
@@ -58,43 +39,13 @@ type ServerStatus = {
     }
 )
 
-const readInstanceText = (world: string, name: string) =>
-  readFile(
-    sdk.volumes.main.subpath(`${instanceSubpath(world)}/${name}`),
-    'utf8',
-  ).catch(() => undefined)
-
-const readManifest = async (world: string, name: string): Promise<unknown> => {
-  try {
-    return JSON.parse((await readInstanceText(world, name)) ?? 'null')
-  } catch {
-    return undefined
-  }
-}
-
-const readInstallation = async (world: string, loader: InstalledLoader) =>
-  loaderManifests[loader].safeParse(
-    await readManifest(world, `.${loader}-manifest.json`),
-  ).data
-
 // The Modrinth manifest records dependencies, not the selected loader.
 const readPackLoader = async (
   world: string,
 ): Promise<InstalledLoader | undefined> => {
   const results = await readInstanceText(world, '.install-modrinth.env')
   const loader = /^TYPE="([A-Z]+)"$/m.exec(results ?? '')?.[1].toLowerCase()
-  return loader && Object.hasOwn(loaderManifests, loader)
-    ? (loader as InstalledLoader)
-    : undefined
-}
-
-const isPinned = (loader: StandaloneModLoader, version?: string): boolean => {
-  const selector = version?.trim().toLowerCase()
-  return Boolean(
-    selector &&
-    selector !== 'latest' &&
-    !(loader === 'neoforge' && selector === 'beta'),
-  )
+  return loader && isInstalledLoader(loader) ? loader : undefined
 }
 
 export const checkServerReady = async (effects: T.Effects) => {
@@ -107,7 +58,7 @@ export const checkServerReady = async (effects: T.Effects) => {
 
   return sdk.healthCheck.checkPortListening(effects, rconPort, {
     successMessage,
-    errorMessage: i18n('Minecraft server is ready, waiting for RCON'),
+    errorMessage: i18n('The game port is open, but the RCON port is not'),
   })
 }
 
@@ -142,7 +93,7 @@ export const readServerStatus = async (
     javaVersion,
     ...installed,
     buildPinned: isPinned(engine.loader, engine.build),
-    configuredModCount: engine.mods.length,
+    configuredModCount: engine.mods?.length ?? 0,
   }
 }
 

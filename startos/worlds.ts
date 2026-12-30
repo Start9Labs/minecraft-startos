@@ -15,7 +15,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises'
-import type { T } from '@start9labs/start-sdk'
+import { z, type T } from '@start9labs/start-sdk'
 import { parse as parseNbt, simplify } from 'prismarine-nbt'
 import { type StoreConfig, updateStore } from './fileModels/store.json'
 import { sdk } from './sdk'
@@ -23,6 +23,8 @@ import { sdk } from './sdk'
 const levelDatFilename = 'level.dat'
 export const setWorldEngineId = 'set-world-engine'
 export const worldEngineTaskKey = `${sdk.manifest.id}:${setWorldEngineId}`
+export const chooseModsId = 'choose-mods'
+export const chooseModsTaskKey = `${sdk.manifest.id}:${chooseModsId}`
 const gameModes = {
   0: 'Survival',
   1: 'Creative',
@@ -234,6 +236,62 @@ export const saveExists = async (subpath: string) => {
 export const worldExists = (name: string) =>
   saveExists(instanceSaveSubpath(name))
 
+export const readInstanceText = (world: string, name: string) =>
+  readFile(`${getInstancePath(world)}/${name}`, 'utf8').catch(() => undefined)
+
+const nonEmptyString = z.string().min(1)
+const forgeManifest = z
+  .object({ minecraftVersion: nonEmptyString, forgeVersion: nonEmptyString })
+  .transform(({ minecraftVersion, forgeVersion }) => ({
+    minecraftVersion,
+    loaderBuild: forgeVersion,
+  }))
+const manifests = {
+  vanilla: z.object({ minecraftVersion: nonEmptyString }),
+  fabric: z
+    .object({
+      origin: z.object({ game: nonEmptyString, loader: nonEmptyString }),
+    })
+    .transform(({ origin }) => ({
+      minecraftVersion: origin.game,
+      loaderBuild: origin.loader,
+    })),
+  neoforge: forgeManifest,
+  forge: forgeManifest,
+  quilt: z
+    .object({ minecraftVersion: nonEmptyString, loaderVersion: nonEmptyString })
+    .transform(({ minecraftVersion, loaderVersion }) => ({
+      minecraftVersion,
+      loaderBuild: loaderVersion,
+    })),
+}
+
+export type InstalledLoader = keyof typeof manifests
+
+export const isInstalledLoader = (loader: string): loader is InstalledLoader =>
+  Object.hasOwn(manifests, loader)
+
+/**
+ * What the image last installed in a world's folder for this loader. It writes
+ * the file before the server opens the world. Null without the file, and
+ * nothing in the result if it can't be read.
+ */
+export const readInstallation = async (
+  world: string,
+  loader: InstalledLoader,
+): Promise<{ minecraftVersion?: string; loaderBuild?: string } | null> => {
+  const name = `.${loader}-manifest.json`
+  if (!(await pathExists(access(`${getInstancePath(world)}/${name}`)))) {
+    return null
+  }
+  try {
+    const manifest = JSON.parse((await readInstanceText(world, name)) ?? '')
+    return manifests[loader].safeParse(manifest).data ?? {}
+  } catch {
+    return {}
+  }
+}
+
 export const listWorldNames = async (): Promise<string[]> => {
   const entries = await readdir(sdk.volumes.main.subpath(instancesFolder), {
     withFileTypes: true,
@@ -359,12 +417,16 @@ export const changeWorldLayout = (change: () => Promise<void>) => {
   return pending
 }
 
-/** Call only inside `changeWorldLayout`. */
-export const worldLayoutStopped = async (effects: T.Effects) => {
+/**
+ * Call only inside `changeWorldLayout`. `held` is for a world that `main` does
+ * not start: StartOS has no Stop button while a critical task blocks the
+ * service, and keeps saying that it should run.
+ */
+export const worldLayoutStopped = async (effects: T.Effects, held = false) => {
+  if (worldLayoutInUse) return false
+  if (held) return true
   const status = await sdk.getStatus(effects).once()
-  return (
-    !worldLayoutInUse && !status?.started && status?.desired.main === 'stopped'
-  )
+  return !status?.started && status?.desired.main === 'stopped'
 }
 
 /** Holds the world layout from startup's config read through daemon shutdown. */

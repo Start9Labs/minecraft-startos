@@ -19,7 +19,9 @@ import {
   defaultMaximumMemory,
   storeJson,
   updateStore,
+  worldSettings,
 } from '../../fileModels/store.json'
+import { awaitsMods } from '../../engines'
 import { i18n } from '../../i18n'
 import { sdk } from '../../sdk'
 
@@ -352,6 +354,7 @@ export const configureServer = sdk.Action.withInput(
     // both. The SDK allows five seconds for this: on a slower disk the action
     // fails, and server.properties may be saved already.
     let memoryUnchanged = false
+    let canStart = false
     await updateStore(effects, async (store) => {
       await serverProperties.merge(effects, {
         gamemode: input.gameMode,
@@ -369,11 +372,13 @@ export const configureServer = sdk.Action.withInput(
       })
       const memory = { ...store.memory, ...resolvedMemory }
       memoryUnchanged = utils.deepEqual(store.memory, memory)
+      const engine = worldSettings(store, store.selectedWorld)?.engine
+      canStart = Boolean(engine) && !awaitsMods(engine)
       return { ...store, memory }
     })
 
-    if (memoryUnchanged) {
-      await effects.restart()
-    }
+    // `main` refuses a world that can't start yet, and its first start will
+    // read these settings. A restart asked for now would follow that start.
+    if (memoryUnchanged && canStart) await effects.restart()
   },
 )

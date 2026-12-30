@@ -21,3 +21,10 @@ export const actionRow = (
   launchable: false,
   masked: false,
 })
+
+/** StartOS draws warnings, footnotes and results as Markdown. */
+export const plainText = (text: string) =>
+  text
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/[\\`*_~[\]<>&]/g, '\\$&')
