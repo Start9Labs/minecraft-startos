@@ -2,6 +2,7 @@ import { storeJson, worldSettings } from '../../fileModels/store.json'
 import { engineBootError } from '../../engines'
 import { i18n } from '../../i18n'
 import { sdk } from '../../sdk'
+import { plainText } from '../../utils'
 import {
   listKnownWorldNames,
   selectWorldForStart,
@@ -31,7 +32,7 @@ const inputSpec = InputSpec.of({
     return {
       name: i18n('World Save'),
       description: i18n(
-        "Switching restarts the server on the world's own engine. The current world stays saved.",
+        "Switching restarts a running server on the world's own engine, or stops it until you run Choose Mods if that world still needs it. The current world stays saved.",
       ),
       warning: null,
       default: worldNames[0],
@@ -68,7 +69,7 @@ export const selectWorld = sdk.Action.withInput(
       return {
         version: '1',
         title: i18n('World Already Selected'),
-        message: `"${input.worldName}" is already the configured world.`,
+        message: `"${plainText(input.worldName)}" is already the configured world.`,
         result: null,
       }
     }
@@ -78,7 +79,7 @@ export const selectWorld = sdk.Action.withInput(
       return {
         version: '1',
         title: i18n('World Not Found'),
-        message: `World save "${input.worldName}" was not found.`,
+        message: `World save "${plainText(input.worldName)}" was not found.`,
         result: null,
       }
     }
@@ -90,7 +91,7 @@ export const selectWorld = sdk.Action.withInput(
         title: i18n('World Has No Engine'),
         message: i18n(
           'The world "${world}" has no engine yet. Set one with Set World Engine, then select it.',
-          { world: input.worldName },
+          { world: plainText(input.worldName) },
         ),
         result: null,
       }

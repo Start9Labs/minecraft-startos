@@ -1,4 +1,10 @@
-import { describeEngine } from '../../engines'
+import {
+  awaitsMods,
+  chooseModsFirst,
+  describeEngine,
+  engineBootError,
+  noEngineYet,
+} from '../../engines'
 import {
   defaultLevelName,
   type Engine,
@@ -7,7 +13,7 @@ import {
 } from '../../fileModels/store.json'
 import { i18n } from '../../i18n'
 import { sdk } from '../../sdk'
-import { actionRow } from '../../utils'
+import { actionRow, plainText } from '../../utils'
 import { listWorldSummaries } from '../../worlds'
 
 const formatDate = (value: Date | null): string =>
@@ -105,6 +111,13 @@ export const listWorlds = sdk.Action.withoutInput(
     const store = await storeJson.read().once()
     const configuredWorld = store?.selectedWorld ?? defaultLevelName
     const worlds = await listWorldSummaries(store)
+    const engine = worldSettings(store, configuredWorld)?.engine
+    // Why the configured world can't start yet.
+    const blocked = !engine
+      ? noEngineYet(configuredWorld)
+      : awaitsMods(engine)
+        ? await chooseModsFirst(configuredWorld)
+        : await engineBootError(configuredWorld, engine)
     const hasConfiguredWorld = worlds.some(
       (world) => world.name === configuredWorld && world.generated,
     )
@@ -119,11 +132,7 @@ export const listWorlds = sdk.Action.withoutInput(
         result: {
           type: 'group',
           value: [
-            actionRow(
-              i18n('Configured World'),
-              configuredWorld,
-              i18n('This is the world that will load on next start.'),
-            ),
+            actionRow(i18n('Configured World'), configuredWorld, blocked),
           ],
         },
       }
@@ -132,20 +141,24 @@ export const listWorlds = sdk.Action.withoutInput(
     return {
       version: '1',
       title: i18n('World List'),
-      message: hasConfiguredWorld
-        ? i18n('Saved world metadata from persistent storage.')
-        : i18n(
-            'Configured World does not match an existing save folder. Starting the server will create a new world with that name.',
-          ),
+      message: blocked
+        ? plainText(blocked)
+        : hasConfiguredWorld
+          ? i18n('Saved world metadata from persistent storage.')
+          : i18n(
+              'Configured World does not match an existing save folder. Starting the server will create a new world with that name.',
+            ),
       result: {
         type: 'group',
         value: [
           actionRow(
             i18n('Configured World'),
             configuredWorld,
-            hasConfiguredWorld
-              ? i18n('This world will load when the server starts.')
-              : i18n('No matching folder exists yet.'),
+            !hasConfiguredWorld
+              ? i18n('No matching folder exists yet.')
+              : blocked
+                ? null
+                : i18n('This world will load when the server starts.'),
           ),
           ...worlds.flatMap((world, index) =>
             toWorldDetailRows(

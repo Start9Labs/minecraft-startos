@@ -9,7 +9,7 @@
     "@types/yauzl": "^3.4.0"
   },
   "version": "1.0.0",
-  "description": "StartOS package for a vanilla Minecraft Java Edition server with RCON web admin.",
+  "description": "StartOS package for a vanilla or modded Minecraft Java Edition server with RCON web admin.",
   "main": "index.js",
   "directories": {
     "doc": "docs"

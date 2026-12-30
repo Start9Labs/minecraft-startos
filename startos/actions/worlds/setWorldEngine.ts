@@ -11,7 +11,11 @@ import {
   setWorldEngineId,
   toWorldSelectValues,
 } from '../../worlds'
-import { engineField, saveWorldEngine } from '../engineForm'
+import {
+  engineField,
+  listMinecraftVersions,
+  saveWorldEngine,
+} from '../engineForm'
 
 const { InputSpec, Value } = sdk
 
@@ -45,7 +49,7 @@ const inputSpec = async ({ effects }: { effects: T.Effects }) =>
             disabled: i18n('Every world already has an engine.'),
           }
     }),
-    loader: await engineField(effects),
+    loader: await engineField(effects, await listMinecraftVersions()),
   })
 
 export const setWorldEngine = sdk.Action.withInput(
@@ -53,7 +57,7 @@ export const setWorldEngine = sdk.Action.withInput(
   async () => ({
     name: i18n('Set World Engine'),
     description: i18n(
-      'Choose the loader, Minecraft version, and mods for a world that has none yet',
+      'Choose the mod loader and Minecraft version for a world that has none yet',
     ),
     warning: null,
     allowedStatuses: 'any',
@@ -71,11 +75,13 @@ export const setWorldEngine = sdk.Action.withInput(
         }),
       )
     }
-    await saveWorldEngine(
+    return saveWorldEngine(
       effects,
       input.worldName,
       input.loader,
       worldSettings(store, input.worldName) ?? { engine: null },
+      // Another world asks for its mods once Select World has made it this.
+      input.worldName === store?.selectedWorld,
     )
   },
 )

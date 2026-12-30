@@ -7,7 +7,11 @@ import {
   selectWorldForStart,
   worldPathTaken,
 } from '../../worlds'
-import { engineField, saveWorldEngine } from '../engineForm'
+import {
+  engineField,
+  listMinecraftVersions,
+  saveWorldEngine,
+} from '../engineForm'
 
 const { InputSpec, Value } = sdk
 
@@ -33,7 +37,7 @@ const inputSpec = async ({ effects }: { effects: T.Effects }) =>
       placeholder: i18n('Leave blank for random'),
       masked: false,
     }),
-    loader: await engineField(effects),
+    loader: await engineField(effects, await listMinecraftVersions()),
   })
 
 export const createWorld = sdk.Action.withInput(
@@ -41,9 +45,11 @@ export const createWorld = sdk.Action.withInput(
   async () => ({
     name: i18n('Create World'),
     description: i18n(
-      'Create a new world with its own loader, Minecraft version, and mods',
+      'Create a new world with its own mod loader and Minecraft version',
     ),
-    warning: null,
+    warning: i18n(
+      'A running server restarts on the new world. If you choose NeoForge or Fabric, it stops instead until you have run Choose Mods.',
+    ),
     allowedStatuses: 'any',
     group: i18n('Worlds'),
     visibility: 'enabled',
@@ -77,10 +83,11 @@ export const createWorld = sdk.Action.withInput(
       }
     }
 
-    await saveWorldEngine(effects, worldName, input.loader, {
+    const next = await saveWorldEngine(effects, worldName, input.loader, {
       engine: null,
       seed: worldSeed,
     })
     await selectWorldForStart(effects, worldName)
+    return next
   },
 )

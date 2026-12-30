@@ -1,15 +1,25 @@
 import { createHash } from 'node:crypto'
 import type { T } from '@start9labs/start-sdk'
 import { serverProperties } from './fileModels/server.properties'
-import { engineBootError, engineJava, engineMinecraftVersion } from './engines'
+import {
+  awaitsMods,
+  chooseModsFirst,
+  engineBootError,
+  engineJava,
+  engineMinecraftVersion,
+  takesMods,
+} from './engines'
 import {
   bundledJavaVersion,
+  type StoreConfig,
   storeJson,
   watchStore,
+  type WorldSettings,
   worldSettings,
 } from './fileModels/store.json'
 import { i18n } from './i18n'
 import { protectPackPaths } from './modpacks'
+import { modrinthEnv } from './modrinthMods'
 import { sdk } from './sdk'
 import { StartupProgress } from './startupProgress'
 import {
@@ -99,20 +109,8 @@ server {
 }
 `.trimStart()
 
-const minecraftDaemons = async (effects: T.Effects) => {
-  console.log('Starting Minecraft!')
-
-  // Read before it is watched: StartOS repeats a start that fails on a bad
-  // store, and each attempt would leave a watch behind.
-  const store =
-    (await storeJson.read().once()) &&
-    (await watchStore(effects, (config) => ({
-      memory: config.memory,
-      world: config.selectedWorld,
-      settings: worldSettings(config, config.selectedWorld),
-    })))
-  if (!store) throw new Error('no store.json')
-  const { world, settings } = store
+/** The engine to start a world on. Throws when the world can't start. */
+const engineToStart = async (world: string, settings: WorldSettings | null) => {
   const engine = settings?.engine
   if (!engine) {
     throw new Error(
@@ -122,8 +120,32 @@ const minecraftDaemons = async (effects: T.Effects) => {
       ),
     )
   }
+  // A critical task blocks this start too, once init has created it.
+  if (awaitsMods(engine)) {
+    throw new Error(await chooseModsFirst(world))
+  }
   const incompatible = await engineBootError(world, engine)
   if (incompatible) throw new Error(incompatible)
+  return engine
+}
+
+const minecraftDaemons = async (effects: T.Effects) => {
+  console.log('Starting Minecraft!')
+
+  // Read and checked before it is watched: StartOS repeats a start that fails,
+  // and each attempt would leave a watch behind.
+  const read = (config: StoreConfig) => ({
+    memory: config.memory,
+    world: config.selectedWorld,
+    settings: worldSettings(config, config.selectedWorld),
+  })
+  const first = await storeJson.read(read).once()
+  if (!first) throw new Error('no store.json')
+  await engineToStart(first.world, first.settings)
+  const store = await watchStore(effects, read)
+  if (!store) throw new Error('no store.json')
+  const { world, settings } = store
+  const engine = await engineToStart(world, settings)
 
   const props = await serverProperties.read().once()
   if (!props) throw new Error('no server.properties')
@@ -198,11 +220,8 @@ const minecraftDaemons = async (effects: T.Effects) => {
     minecraftEnv.VERSION = engineMinecraftVersion(engine)
   }
 
-  if (engine.loader === 'neoforge' || engine.loader === 'fabric') {
-    minecraftEnv.MODRINTH_PROJECTS = engine.mods
-      .map((mod) => (mod.version ? `${mod.slug}:${mod.version}` : mod.slug))
-      .join(',')
-    minecraftEnv.MODRINTH_DOWNLOAD_DEPENDENCIES = 'required'
+  if (takesMods(engine)) {
+    Object.assign(minecraftEnv, modrinthEnv(engine))
     if (engine.build) {
       minecraftEnv[
         engine.loader === 'neoforge'

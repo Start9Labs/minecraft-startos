@@ -5,7 +5,7 @@ import { serverProperties } from '../fileModels/server.properties'
 import { storeJson, worldSettings } from '../fileModels/store.json'
 import { i18n } from '../i18n'
 import { sdk } from '../sdk'
-import { worldEngineTaskKey } from '../worlds'
+import { worldEngineTaskKey, worldExists } from '../worlds'
 
 export const initializeService = sdk.setupOnInit(async (effects, kind) => {
   // Seed defaults on every init so new schema defaults are picked up on
@@ -17,9 +17,13 @@ export const initializeService = sdk.setupOnInit(async (effects, kind) => {
   const world = store.selectedWorld
 
   if (kind === 'install') {
-    await storeJson.merge(effects, {
-      worlds: { [world]: { engine: { loader: 'vanilla' } } },
-    })
+    // StartOS also installs over data that was kept. A save without settings
+    // can have mods, and on Vanilla it would lose what they added.
+    if (!worldSettings(store, world) && !(await worldExists(world))) {
+      await storeJson.merge(effects, {
+        worlds: { [world]: { engine: { loader: 'vanilla' } } },
+      })
+    }
 
     // Generate the internal RCON password once. The web admin password is
     // user-supplied via setWebAdminPassword.
@@ -31,9 +35,11 @@ export const initializeService = sdk.setupOnInit(async (effects, kind) => {
     })
 
     // Critical task — blocks service start until the user sets a password.
-    await sdk.action.createOwnTask(effects, setWebAdminPassword, 'critical', {
-      reason: i18n('Set a Web Admin password before starting the server'),
-    })
+    if (!store.webAdminPassword) {
+      await sdk.action.createOwnTask(effects, setWebAdminPassword, 'critical', {
+        reason: i18n('Set a Web Admin password before starting the server'),
+      })
+    }
   }
 
   if (worldSettings(await storeJson.read().once(), world)?.engine) {

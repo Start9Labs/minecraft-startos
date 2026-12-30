@@ -9,6 +9,7 @@ bare clone with no workspace, the full guide is at <https://docs.start9.com/pack
 ## This repo
 
 - **Keep the selected name out of the inner save path.** `main` and save discovery use `instanceSaveFolder`; compatibility rules live in `startos/engines.ts`.
+- **Leave `mods` out of an engine that is new to NeoForge or Fabric.** A missing list is what keeps the world stopped until Choose Mods has been run for it; an empty one means that it has no mods.
 - **Keep `RCON_PASSWORD` in the server's env.** Without it a modded server can't be stopped over RCON, so the JVM is killed without saving.
 - **Check the upstream `SERVER_RUNNER` hook when bumping the image.** It must exec the configured runner after setup on every supported loader path.
 - **Keep `SKIP_SERVER_PROPERTIES`.** The package owns `server.properties`; the image would otherwise regenerate it from env and overwrite every managed setting.

@@ -1,5 +1,6 @@
 import { z, FileHelper, utils, type T } from '@start9labs/start-sdk'
 import { i18n } from '../i18n'
+import { releaseName } from '../minecraftVersions'
 import { sdk } from '../sdk'
 
 export const defaultInitialMemory = '1G'
@@ -32,10 +33,11 @@ export const bundledJavaVersion: JavaVersion = 'java25'
 // for it (see UPDATING.md).
 export const moddedDefaultVersion = '26.3'
 
-// A mod is a Modrinth project slug plus an optional version — a version
+// A mod is a Modrinth project's slug or ID plus an optional version — a version
 // number, a Modrinth version ID, or a release channel (release/beta/alpha).
+// Versions before 26.4:3 stored the slug as it was typed.
 export const modEntrySchema = z.looseObject({
-  slug: z.string(),
+  slug: z.string().trim(),
   version: z.string().optional(),
 })
 
@@ -71,9 +73,10 @@ export const engineSchema = z.discriminatedUnion('loader', [
   z.looseObject({ loader: z.literal('vanilla') }),
   z.looseObject({
     loader: z.enum(['neoforge', 'fabric']),
-    minecraftVersion: z.string().min(1),
+    minecraftVersion: z.string().min(1).overwrite(releaseName),
     build: z.string().optional(),
-    mods: z.array(modEntrySchema).catch([]),
+    // Missing until Choose Mods has been run for the world.
+    mods: z.array(modEntrySchema).optional().catch(undefined),
   }),
   z.looseObject({
     loader: z.literal('modpack'),
@@ -87,6 +90,7 @@ export const engineSchema = z.discriminatedUnion('loader', [
 ])
 
 export type Engine = z.infer<typeof engineSchema>
+export type ModdedEngine = Extract<Engine, { loader: StandaloneModLoader }>
 export type ModpackSource = z.infer<typeof modpackSourceSchema>
 
 const worldSettingsSchema = z.looseObject({

@@ -4,6 +4,7 @@ import { enginePackPath } from '../../engines'
 import { i18n } from '../../i18n'
 import { removePackFile } from '../../modpacks'
 import { sdk } from '../../sdk'
+import { plainText } from '../../utils'
 import {
   changeWorldLayout,
   instanceSubpath,
@@ -104,7 +105,7 @@ export const deleteWorld = sdk.Action.withInput(
       return {
         version: '1',
         title: i18n('World Not Found'),
-        message: `World save "${input.worldName}" was not found.`,
+        message: `World save "${plainText(input.worldName)}" was not found.`,
         result: null,
       }
     }

@@ -1,3 +1,4 @@
+import { takesMods } from '../../engines'
 import { serverProperties } from '../../fileModels/server.properties'
 import { storeJson, worldSettings } from '../../fileModels/store.json'
 import { i18n } from '../../i18n'
@@ -30,14 +31,11 @@ export const getServerInfo = sdk.Action.withoutInput(
     const status = await sdk.getStatus(effects).once()
     const serverCheck = status?.health[minecraftDaemonId]
     const engine = worldSettings(store, store.selectedWorld)?.engine
-    const mods =
-      engine?.loader === 'neoforge' || engine?.loader === 'fabric'
-        ? engine.mods
-            .map(({ slug, version }) =>
-              version ? `${slug} (${version})` : slug,
-            )
-            .join(', ')
-        : null
+    const mods = takesMods(engine)
+      ? (engine.mods ?? [])
+          .map(({ slug, version }) => (version ? `${slug} (${version})` : slug))
+          .join(', ')
+      : null
 
     return {
       version: '1',
@@ -56,7 +54,7 @@ export const getServerInfo = sdk.Action.withoutInput(
                 actionRow(
                   i18n('Configured Mods'),
                   mods || i18n('None'),
-                  i18n('From the saved Mod Loader settings.'),
+                  i18n('From the saved Choose Mods settings.'),
                 ),
               ]),
           actionRow(i18n('Game Mode'), props.gamemode),
